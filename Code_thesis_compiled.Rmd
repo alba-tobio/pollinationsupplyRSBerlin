@@ -1,0 +1,3373 @@
+---
+title: "Code thesis"
+author: "Alba Tobio"
+date: "2025-03-12"
+output:
+  word_document:
+    toc: true
+    toc_depth: 3
+    number_sections: true
+    reference_docx: styles.docx
+    highlight: tango  # Syntax highlighting for code
+  pdf_document:
+    latex_engine: xelatex
+    toc: true
+    number_sections: true
+    fig_width: 7
+    fig_height: 6
+    fig_caption: true
+    df_print: kable
+header-includes: |
+  ```{=openxml}
+  ```
+  <w:sectPr>
+    <w:headerReference w:type="default" r:id="rId2"/>
+  </w:sectPr>
+---
+
+```{r setup, include=FALSE}
+library(ggplot2)   # Example
+library(dplyr)     # Example
+knitr::opts_chunk$set(
+  fig.width = 6, 
+  fig.height = 4, 
+  out.width = "80%", 
+  message = FALSE,  # Hide package loading messages
+  warning = FALSE   # Hide warnings
+)
+```
+
+## Table of Contents
+
+```{r, echo=FALSE}
+cat("[Click here to navigate the document](#)")
+```
+
+
+# Step 1 - Pollinator classification
+
+## 1. Introduction
+
+In this script, we will generate the pollinator classification classes for our expert elicitation approach. After populating our spreadsheet with species characteristics using Westrich et al. (2019) as the primary reference and completing our dataset with additional sources, such as wildebijen.nl for missing data on body size range and flying period, we will create a simplified classification system. This system will group pollinators based on foraging behavior, nesting habits, flying period, and body size category.
+
+Our spreadsheet also records additional information, such as whether species are parasitic or managed versus wild. These variables are important for excluding species that cannot be effectively modelled. Parasitic species should be excluded because their nesting resources cannot be predicted through landscape variables, as they rely on preexisting nests from other species. Honey bees, being the only taxon commonly found in managed colonies, should also be excluded, as it is impossible to determine whether individuals belong to managed or wild colonies.
+
+## 2. Process
+
+Loading database and exclusion of honeybees and kleptoparasitic species:
+
+```{r}
+#loading data from excel file
+library (readxl)
+data <- read_xlsx("Pollinator_data_westrich_simplified.xlsx", sheet = 1, col_names = T)
+str(data)
+
+#filtering database selecting only wild species (Wild=Y) and non kleptoparasitic
+#(Kleptoparasitic=N)
+library(tidyverse)
+# Filter the dataset
+data <- data %>%
+  filter(Wild == "Y", Kleptoparasitic == "N")
+
+```
+
+
+**Generating body sizes classes:**
+```{r}
+
+#calculating average size of females (min+max/2):
+data <- data %>% 
+  mutate(mean_size_female = ( (Min_size_fem + Max_size_fem) / 2))
+str(data)
+
+# determining size boundaries through quantiles
+
+quantile(data$mean_size_female)
+
+#Therefore under 7mm is small, 7 to 12 will be medium, 
+#over 12mm is big 
+
+#generating body class categories
+
+data <- data %>%
+  mutate(Body_class = case_when(
+    mean_size_female <= 7 ~ "Small (<= 7 mm)",
+    mean_size_female > 7 & mean_size_female < 12 ~ "Medium (7-12 mm)",
+    mean_size_female >= 12 ~ "Large (>= 12 mm)"
+  ))
+
+
+unique(data$Body_class)
+
+```
+
+
+**Generating Flight length category:**
+
+Due to the variability on flight length accounted as the number of weeks that pollinators can be active (considering bivoltine and partially bivoltine species as one unique flight period by considering the onset on the start of the first generation and the end in the hibernation of the second generation). We will simplify the length in two categories as short and long flight periods by using the median.
+
+```{r}
+quantile(data$Flight_lenght_weeks)
+
+#Less than the median will be considered short flight period, while more or equal to 
+#the median will be considered long flight period.
+
+data <- data %>%
+  mutate(Fligth_lenght_class = case_when(
+    Flight_lenght_weeks < quantile(mean_size_female, 0.5, na.rm = TRUE) ~ "Short (< 16 weeks)",
+    TRUE ~ "Long (>= 16 weeks)"
+  ))
+
+unique(data$Fligth_lenght_class)
+
+```
+
+
+
+**Generating grouping and saving as new dataset:**
+
+```{r}
+data <- data %>%
+  group_by(Floral, Nesting, Flight_onset,Fligth_lenght_class, Body_class) %>%
+  mutate(Group = paste(Floral, Nesting, Flight_onset,Fligth_lenght_class, Body_class, sep = "_")) %>%
+  ungroup() 
+
+unique(data$Group)
+
+#Saving as csv
+
+write.csv(data, "Pollinator_group.csv")
+
+
+```
+
+
+## 3. Obtaining species list per body size category
+
+These list will be used to identify the most common species (through the count of inaturalist observations in Berlin and Germany) per body size category in order to search for the usual flight range in the literature.
+
+```{r}
+#small category
+data_small <-  data %>% 
+  filter(Body_class == "Small (<= 7 mm)")
+
+unique(data_small$Species)
+
+write.csv(data_small[,1], "list_small.csv")
+
+#medium category
+data_medium <-  data %>% 
+  filter(Body_class == "Medium (7-12 mm)")
+
+unique(data_medium$Species)
+
+write.csv(data_medium[,1], "list_medium.csv")
+
+
+#big category
+data_big <-  data %>% 
+  filter(Body_class == "Big (>= 12 mm)")
+
+unique(data_big$Species)
+
+write.csv(data_big[,1], "list_big.csv")
+
+
+```
+
+## Generating species list for survey
+
+Here we generate an unique species list of all the species considered to inform our experts during our Expert Elicitation. 
+
+```{r}
+library(tidyverse)
+data <- read.csv("Pollinator_group.csv")
+data <- data %>% 
+  select(Species,Floral, Nesting,Body_class)
+
+write.csv(data, "Species_list_survey.csv")
+```
+
+
+##4. Plotting proportions of different groups
+
+In order to aid the interpretation of our results we generated a figure to visualize the composition of pollinators for each group. 
+
+```{r}
+library(ggplot2)
+library(gridExtra)
+
+data <- read.csv("C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\Pollinator_group.csv")
+
+pal <- c("#39568CFF", "#73D055FF", "#1F968BFF")
+
+# Floral Composition Pie Chart
+floral_plot <- ggplot(data %>%
+                        count(Floral) %>%
+                        mutate(percentage = n /sum(n) * 100),
+                      aes(x = "", y = percentage, fill = Floral)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +  # Custom colors
+  labs(title = "Floral Composition", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Floral")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")), 
+            position = position_stack(vjust = 0.5), 
+            color = "black")  # Text inside the pie chart
+
+# Nesting Composition Pie Chart
+nesting_plot <- ggplot(data %>%
+                         count(Nesting) %>%
+                         mutate(percentage = n / sum(n) * 100),
+                       aes(x = "", y = percentage, fill = Nesting)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +  # Custom colors
+  labs(title = "Nesting Composition", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Nesting")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")), 
+            position = position_stack(vjust = 0.5), 
+            color = "black")  # Text inside the pie chart
+
+# Flight Onset Composition Pie Chart
+flight_onset_plot <- ggplot(data %>%
+                              count(Flight_onset) %>%
+                              mutate(percentage = n /sum(n) * 100),
+                            aes(x = "", y = percentage, fill = Flight_onset)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +  # Custom colors
+  labs(title = "Flight Onset Composition", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Flight Onset")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")), 
+            position = position_stack(vjust = 0.5), 
+            color = "black")  # Text inside the pie chart
+
+# Flight Length Class Composition Pie Chart
+flight_length_plot <- ggplot(data %>%
+                               count(Fligth_lenght_class) %>%
+                               mutate(percentage = n / sum(n) * 100),
+                             aes(x = "", y = percentage, fill = Fligth_lenght_class)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +  # Custom colors
+  labs(title = "Flight Length Class Composition", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Flight Length Class")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")), 
+            position = position_stack(vjust = 0.5), 
+            color = "black")  # Text inside the pie chart
+
+# Body Size Class Composition Pie Chart
+body_class_plot <- ggplot(data %>%
+                            count(Body_class) %>%
+                            mutate(percentage = n / sum(n) * 100),
+                          aes(x = "", y = percentage, fill = Body_class)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +  # Custom colors
+  labs(title = "Body Size Class Composition", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Body Size Class")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")), 
+            position = position_stack(vjust = 0.5), 
+            color = "black")  # Text inside the pie chart
+
+# Arranging the plots in a grid and saving as a high-resolution JPEG
+jpeg("pollinator_composition_piecharts_custom_colors.jpg", width = 1600, height = 1200, res = 210)
+grid.arrange(floral_plot, nesting_plot, flight_onset_plot, flight_length_plot, body_class_plot, ncol = 2)
+dev.off()
+
+grid.arrange(floral_plot, nesting_plot, flight_onset_plot, flight_length_plot, body_class_plot, ncol = 2)
+```
+
+
+# Step 2 - Landcover classification approach
+
+## 1. Preprocessing of layers
+
+### A.Preprocessing of base map (ELC10) (LAYER C)
+
+We selected overlapping rasters to Berlin, merge them together and clip them by mask to the extend of the administartive boundary of Berlin.
+
+```{r eval=FALSE, include=T}
+# Load necessary libraries
+library(terra)
+
+# Define the folder containing your rasters and the vector of administrative boundaries
+raster_folder <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\ELC10_EUROPE" #I erased the folder due to storage constrains after processing
+vector_file <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\Berlin_adminstrativeboundary.shp" #Also erase, now is compiled into a gpkg
+
+# Load the administrative boundary vector layer
+admin_boundary <- vect(vector_file)
+
+# Get a list of all raster files in the folder
+raster_files <- list.files(raster_folder, pattern = "\\.tif$", full.names = TRUE)
+
+# Load all rasters
+rasters <- lapply(raster_files, rast)
+
+# Create an empty list to store overlapping rasters
+overlapping_rasters <- list()
+
+# Loop through each raster and check if it overlaps with the admin boundary
+for (r in rasters) {
+  if (intersect(r, admin_boundary)) {
+    overlapping_rasters <- c(overlapping_rasters, list(r))
+  }
+}
+
+# Merge the overlapping rasters
+merged_raster <- do.call(merge, overlapping_rasters)
+
+# Clip the merged raster to the extent of the administrative boundary
+clipped_raster <- mask(merged_raster, admin_boundary)
+
+# Save the resulting clipped raster
+writeRaster(clipped_raster, "GIS\\02_LAYERS_THESIS_RASTERS\\Clipped_ELC_Berlin_merged_espg3035.tif", overwrite = TRUE)
+```
+
+
+###B.Preprocessing of OSM landuses (LAYER D)
+
+We reprojected the vector to ESPG3035. Then Clipped it to Berlin administrative boundary. We generated a new numeric code for each land class in order to prepare the layer to be rasterized. Ten we transformed it into a raster with a pixel size of 10x10 m.
+
+```{r eval=FALSE, include=T}
+# Load necessary libraries
+library(sf)
+library(terra)
+
+# Define file paths
+vector_file <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\03_LAYERS_THESIS_RASTER_TREES\\clipped_osm_landuse.shp"
+output_shapefile <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\03_LAYERS_THESIS_RASTER_TREES\\clipped_osm_landuse_updated.shp"
+raster_output <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Raster_land_osm.tif"
+
+# Load the vector data (OSM landuse)
+gdf <- st_read(vector_file)
+
+# Reproject to EPSG:3035 if not already in the correct CRS
+if (st_crs(gdf) != 3035) {
+  gdf <- st_transform(gdf, crs = 3035)
+}
+
+# Create a numeric code for the 'fclass' column
+unique_categories <- unique(gdf$fclass)
+category_map <- setNames(1:length(unique_categories), unique_categories)
+gdf$numeric_fclass <- category_map[gdf$fclass]
+gdf$numeric_fclass[is.na(gdf$numeric_fclass)] <- 0  # Replace NA with 0
+
+# Save the updated shapefile
+st_write(gdf, output_shapefile)
+
+# Create a raster from the updated vector data
+# Get the bounding box of the vector data
+bbox <- st_bbox(gdf)
+minx <- bbox["xmin"]
+miny <- bbox["ymin"]
+maxx <- bbox["xmax"]
+maxy <- bbox["ymax"]
+
+# Set the desired pixel size (e.g., 10 meters)
+pixel_size <- 10
+
+# Define the raster resolution and extent
+r <- rast(nrows = floor((maxy - miny) / pixel_size), 
+          ncols = floor((maxx - minx) / pixel_size), 
+          xmin = minx, xmax = maxx, ymin = miny, ymax = maxy, 
+          crs = "EPSG:3035")
+
+# Rasterize the vector layer
+r <- rasterize(gdf, r, field = "numeric_fclass", background = 0)
+
+# Save the raster to a file
+writeRaster(r, raster_output, overwrite = TRUE)
+
+# Print the output file path
+cat("Rasterized data saved to", raster_output)
+
+```
+
+
+###C.Preprocessing of Crop EU map (LAYER E)
+
+For this layer we clipped by mask to Berlin administrative boundary. Then we Fuse categories together reassigning raster values to simplify the crop classes. 
+
+```{r eval=FALSE, include=T}
+# Load necessary libraries
+library(terra)
+library(sf)
+library(tidyverse)
+
+# Define file paths
+input_raster <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\CROP_EU_map.tif"
+output_raster <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Clipped_crops_eu.tif"
+reclassified_raster <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\reclassified_crops.tif"
+admin_boundary_shapefile <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\Berlin_adminstrativeboundary.shp"
+
+# Load the Berlin administrative boundary shapefile
+admin_boundary <- st_read(admin_boundary_shapefile)
+
+
+# Load the original raster (CROP_EU_map)
+r <- rast(input_raster)
+
+# Crop the raster by the administrative boundary extent
+clipped_raster <- mask(r, vect(admin_boundary))
+
+# Save the clipped raster
+writeRaster(clipped_raster, output_raster, overwrite = TRUE)
+
+# Reclassification part
+# Load the clipped raster
+dem <- rast(output_raster)
+
+# Convert raster to matrix for processing
+arr <- values(dem, dataframe = FALSE)
+
+# Ensure integer type
+arr <- as.integer(arr)
+
+# Reclassification rules
+arr <- case_when(
+  arr %in% 211:219 ~ 1,  # Cereals
+  arr %in% c(221:223, 230:233, 240) ~ 2,  # Root vegetables & flower crops
+  arr == 250 ~ 3,  # Fodder crops
+  TRUE ~ 0  # Default value, excluding the other original classes from the raster
+)
+
+# Assign new values back to raster
+dem[] <- arr
+
+# Save the reclassified raster
+writeRaster(dem, reclassified_raster, overwrite = TRUE)
+
+# Print success message
+cat("Reclassified raster saved at:", reclassified_raster, "\n")
+
+```
+
+
+
+##2. Generation of final map, application of the final landcover classification system
+
+###A. Overlay of basemap (LAYER C) with crop map (LAYER E)
+
+```{r, eval=FALSE, include=TRUE}
+library(terra)
+library(tidyverse)
+
+# Define file paths
+elc10_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Clipped_ELC_Berlin_merged_espg3035.tif"
+crop_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\reclassified_crops.tif"
+output_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\ELC10_crops.tif"
+
+# Load rasters
+elc10 <- rast(elc10_path)
+crop <- rast(crop_path)
+
+# Align crop raster to ELC10 resolution
+crop <- resample(crop, elc10, method = "near")
+
+# Convert to matrix
+elc10_mat <- values(elc10, dataframe = FALSE)
+crop_mat <- values(crop, dataframe = FALSE)
+
+# Handle NoData values
+crop_mat[is.na(crop_mat)] <- 0
+
+# Reclassify values where ELC10 == 2 (existing cropland)
+updated_mat <- ifelse(elc10_mat == 2, (2 * 10) + crop_mat, elc10_mat)
+
+# Assign new cropland values where only the crop raster has data and ELC10 is not 2
+updated_mat <- ifelse(
+  elc10_mat != 2 & crop_mat > 0,
+  case_when(
+    crop_mat == 1 ~ 21,
+    crop_mat == 2 ~ 22,
+    crop_mat == 3 ~ 23,
+    TRUE ~ elc10_mat
+  ),
+  updated_mat
+)
+
+# Ensure that areas where only ELC10 == 2 remain as 2 if no crop overlap
+updated_mat <- ifelse(elc10_mat == 2 & crop_mat == 0, 2, updated_mat)
+
+# Assign updated values back to raster
+elc10[] <- updated_mat
+
+# Save output raster
+writeRaster(elc10, output_path, overwrite = TRUE, datatype = "INT1U", gdal = c("COMPRESS=LZW"))
+
+print("Overlay completed successfully!")
+```
+
+
+### B. Overlay of output 1 (LAYER C+E) with OSM landuses (LAYER D)
+
+```{r,eval=FALSE, include=TRUE}
+# Load required packages
+library(terra)
+library(tidyverse)
+
+# Define file paths
+elc10_crops_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\ELC10_crops.tif"
+osm_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Raster_land_osm.tif"
+output_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\ELC10_crops_osm.tif"
+
+# Load rasters
+elc10_crops <- rast(elc10_crops_path)
+osm <- rast(osm_path)
+
+# Resample OSM to match ELC10
+osm_resampled <- resample(osm, elc10_crops, method = "near")
+
+# Extract values
+elc10_vals <- values(elc10_crops)
+osm_vals <- values(osm_resampled)
+
+# Start with a copy of ELC10 values
+updated_vals <- elc10_vals
+
+# Apply overlay rules
+updated_vals[osm_vals == 13] <- 9
+updated_vals[osm_vals == 5] <- 10
+updated_vals[osm_vals == 15] <- 11
+
+mask_crops_forest <- elc10_vals %in% c(2, 3, 21, 22, 23)
+updated_vals[osm_vals == 16 & mask_crops_forest] <- 25
+
+# Create a new raster using the original as template
+updated_raster <- elc10_crops
+values(updated_raster) <- updated_vals
+
+# Save output
+writeRaster(updated_raster, output_path, datatype = "INT1U", overwrite = TRUE)
+print("Overlay completed successfully!")
+
+```
+
+
+### C. Masking final map only to Berlin city (final study area) 
+
+```{r,eval=FALSE, include=TRUE}
+# Load required library
+library(terra)
+
+# Define file paths
+raster_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\ELC10_crops_osm.tif"
+vector_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Berlin_city_boundary.shp"
+output_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\land_use_berlin_city_elc10_crops_osm.tif"
+
+# Load raster and vector data
+raster <- rast(raster_path)
+vector <- vect(vector_path)
+
+# Mask raster using the vector boundary
+masked_raster <- mask(raster, vector)
+
+# Save the masked raster
+writeRaster(masked_raster, output_path, overwrite=TRUE)
+
+# Print confirmation
+cat("Masked raster saved to:", output_path, "\n")
+
+```
+
+
+## 3. Figures generation
+
+### A. Landscape composition of UGAS in Berlin city
+
+We will explore the proportions of different land uses (from our base map (ELC10)) in the polygons for allotments, cemeteries, and parks from OSM original vector. We will calculate the proportion of hectares per raster value (land class). Ideally we will have considered the extraction of the median of hectares per raster value, but this process is too computational expensive. Therefore we assume that polygons of the same class (allotments, parks and cemeteries) will have similar compositions.
+
+```{r}
+# Load required libraries
+library(terra)
+library(sf)
+library(tidyverse)
+library(ggthemes)
+
+# Define paths to your vector and raster files
+vector_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\OSM_BERLIN_clipped2.shp"
+raster_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Clipped_ELC_Berlin_merged_espg3035.tif"
+boundary_mask_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\Berlin_city_boundary.shp"
+output_path_city <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\pixel counts\\zonalstat_osm_elc10_urban_core.csv"
+
+# Load vector data
+gdf <- st_read(vector_path)
+boundary_mask <- st_read(boundary_mask_path)
+
+# Generate a unique ID for each polygon
+gdf$ID <- seq_len(nrow(gdf))
+
+# Filter for relevant fclass values
+fclass_values <- c("allotments", "cemetery", "park")
+gdf_filtered <- gdf %>% filter(fclass %in% fclass_values)
+
+# Load raster and get pixel size
+r <- rast(raster_path)
+pixel_size <- res(r)[1]  # Assuming square pixels
+pixel_area_hectares <- (pixel_size * pixel_size) / 10000  # Convert to hectares
+
+# Function to compute zonal statistics
+compute_zonal_stats <- function(vector_data, raster, output_path) {
+  results <- list()
+  
+  for (i in seq_len(nrow(vector_data))) {
+    poly <- vector_data[i, ]
+    
+    # Mask raster with polygon
+    masked_raster <- mask(crop(raster, poly), poly)
+    
+    # Extract values and count occurrences
+    values <- values(masked_raster)
+    values <- values[!is.na(values) & values != 0]  # Remove NA and no-data values
+    
+    if (length(values) > 0) {
+      freq_table <- as.data.frame(table(values))
+      colnames(freq_table) <- c("raster_value", "pixel_count")
+      freq_table$raster_value <- as.numeric(as.character(freq_table$raster_value))
+      freq_table$Area_hectares <- freq_table$pixel_count * pixel_area_hectares
+      freq_table$ID <- poly$ID
+      freq_table$fclass <- poly$fclass
+      results[[i]] <- freq_table
+    }
+  }
+  
+  final_df <- do.call(rbind, results)
+  write.csv(final_df, output_path, row.names = FALSE)
+  print(paste("Zonal statistics saved to:", output_path))
+}
+
+
+# Clip vector data to Berlin city boundary
+gdf_clipped <- st_intersection(gdf, boundary_mask)
+gdf_clipped$ID <- seq_len(nrow(gdf_clipped))
+gdf_filtered_city <- gdf_clipped %>% filter(fclass %in% fclass_values)
+
+# Compute statistics for Berlin City
+compute_zonal_stats(gdf_filtered_city, r, output_path_city)
+
+
+### --- Plotting Proportions ------------------------
+# Plot function with title reflecting the total area per fclass
+
+
+# Load data
+data_city <- read.csv("pixel counts\\zonalstat_osm_elc10_urban_core.csv")
+
+# Compute sum of hectares per fclass
+data_city_summary <- data_city %>% 
+  group_by(fclass) %>% 
+  summarise(total_hectares = sum(Area_hectares))
+
+# Compute proportions based on hectares for each fclass, ensuring total proportions sum to 1 within each fclass
+data_city <- data_city %>% 
+  group_by(fclass, raster_value) %>% 
+  summarise(Area_hectares = sum(Area_hectares)) %>% 
+  left_join(data_city_summary, by = "fclass") %>% 
+  mutate(proportion = Area_hectares / total_hectares) %>%  # Ensure proportions sum to 1 within each fclass
+  mutate(proportion_label = case_when(
+    proportion < 0.001 ~ "0",
+    TRUE ~ sprintf("%.3f", proportion)
+  )) %>%
+  mutate(fclass_label = recode(fclass, "allotments" = "Allotments", "cemetery" = "Cemeteries", "park" = "Parks")) %>%
+  mutate(fclass_label = paste0(fclass_label, "\nTotal: ", round(total_hectares, 1), " ha"))
+
+
+# Define color scale
+land_use_colors <- c(
+  "1" = "#CC0303", "2" = "#CDB400", "3" = "#235123", "4" = "#B76124",
+  "5" = "#92AF1F", "6" = "#F7E174", "7" = "#2019A4", "8" = "#AEC3D6"
+)
+
+# Define land use labels
+land_use_labels <- c(
+  "1" = "Artificial land", "2" = "Cropland", "3" = "Woodland", "4" = "Shrubland",
+  "5" = "Grassland", "6" = "Bare land", "7" = "Water", "8" = "Wetland"
+)
+
+# Plot for Berlin City
+jpeg("UGAScompositionBERLINCITY.jpg", height = 700, width = 1100, res = 125)
+berlincity_plot <- ggplot(data_city, aes(x = as.factor(raster_value), y = proportion, fill = as.factor(raster_value))) +
+  geom_bar(stat = "identity") +
+  scale_fill_manual(values = land_use_colors) +
+  labs(x = "Land Uses", y = "Proportion of Total Area", title = "Berlin City Land Use Composition") +
+  theme_clean() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1), 
+    legend.position = "none",
+    strip.text = element_text(size = 14, face = "bold")  # Increase facet title size
+  ) +
+  facet_wrap(~ fclass_label) +
+  geom_text(aes(label = proportion_label), hjust = -0.2, size = 4.5) +  # Move labels right & increase size
+  coord_flip() +
+  scale_x_discrete(labels = land_use_labels) +
+  ylim(0, 1)  # Ensure y-axis always reaches 1
+
+print(berlincity_plot)
+dev.off()
+
+print(berlincity_plot)
+
+#Plotting proportions for each UGA separetly ------
+
+# Function to generate plots (loop only through fclass)
+# Step 1: Create subsets first and store them
+create_subsets <- function(data) {
+  subset_list <- list()
+  for (current_fclass in unique(data$fclass)) {
+    subset_list[[current_fclass]] <- data %>% filter(fclass == current_fclass)
+  }
+  return(subset_list)
+}
+
+# Step 2: Use stored subsets to generate plots
+generate_plots <- function(subset_list, dataset_name) {
+  for (current_fclass in names(subset_list)) {
+    plot_data <- subset_list[[current_fclass]]
+    
+    # Skip empty datasets
+    if (nrow(plot_data) == 0) {
+      print(paste("Skipping empty dataset for", current_fclass))
+      next
+    }
+    
+    plot_title <- unique(plot_data$fclass_label)  # Ensure correct title with hectares
+    
+    # Define file name
+    file_name <- paste0("Composition_", current_fclass, "_", dataset_name, ".jpg")
+    
+    # Generate plot
+    jpeg(file_name, height = 700, width = 800, res = 125)
+    
+     plot_obj <-  ggplot(plot_data, aes(x = as.factor(raster_value), y = proportion, fill = as.factor(raster_value))) +
+        geom_bar(stat = "identity") +
+        scale_fill_manual(values = land_use_colors) +
+        labs(x = "Land Uses", y = "Proportion of Total Area", title = plot_title) +
+        theme_clean() +
+        theme(
+          axis.text.x = element_text(angle = 45, hjust = 1), 
+          legend.position = "none",
+          plot.title = element_text(size = 16, face = "bold")  # Bigger title
+        ) +
+        geom_text(aes(label = proportion_label), hjust = -0.2, size = 4.5) +  # Adjust label position
+        coord_flip() +
+        scale_x_discrete(labels = land_use_labels) +
+        ylim(0, 1)  # Ensure y-axis always reaches 1
+     
+     print(plot_obj)
+     
+    dev.off()
+    
+     print(plot_obj)
+    print(paste("Saved:", file_name))
+  }
+}
+
+
+city_subsets <- create_subsets(data_city)
+
+generate_plots(city_subsets, "Berlin_City")
+
+
+
+```
+
+### B. Proportion of different landuses (final land clasification) in Berlin city
+
+Now we will proceed to calculate the proportion of hectares that each of the final landuses represent in terms of the total hectares of the city.
+
+```{r}
+# Load required libraries
+library(terra)
+library(tidyverse)
+library(ggthemes)
+
+# Define file paths
+raster_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\ELC10_crops_osm.tif"
+berlincity_path <- "C:\\Users\\Administrator\\OneDrive - Sveriges lantbruksuniversitet\\Desktop\\Master\\Master thesis\\1_Thesis data analysis\\GIS\\02_LAYERS_THESIS_RASTERS\\land_use_berlin_city_elc10_crops_osm.tif"
+
+# Load raster
+berlincity <- rast(berlincity_path)
+
+# Convert berlincity raster to dataframe
+df <- as.data.frame(berlincity, xy = FALSE, na.rm = TRUE)
+colnames(df) <- "value"
+
+# Count pixel occurrences per land use category
+pixel_counts <- df %>%
+  group_by(value) %>%
+  summarise(count = n())
+
+# Calculate the total number of pixels in the raster
+total_pixels <- sum(pixel_counts$count)
+
+# Define pixel size in hectares (10m x 10m = 0.0001 hectares per pixel)
+pixel_size_ha <- 0.01  
+
+# Convert pixel counts to area in hectares
+pixel_counts <- pixel_counts %>%
+  mutate(area_ha = count * pixel_size_ha)  # Calculate area in hectares
+
+# Calculate total land area in hectares
+total_area_ha <- sum(pixel_counts$area_ha)  # Total area in hectares
+
+# Calculate land use proportions based on area in hectares
+pixel_counts <- pixel_counts %>%
+  mutate(proportion = area_ha / total_area_ha)  # Proportions based on total hectares
+
+# Define manual landuse mapping and color codes
+landuse_mapping <- tibble(
+  value = c(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 21, 22, 23, 25),
+  landuse = c(
+    "Artificial Land", "Other cropland", "Woodland", "Shrubland", 
+    "Natural and seminatural grasslands", "Bareland", "Water", "Wetland", 
+    "Allotments", "Cemeteries", "Parks", "Cereal monoculture", 
+    "Flowered crops monoculture", "Fodder crops monoculture", "Orchards"
+  ),
+  color = c(
+    "#cc0303ff", "#cdb400ff", "#3c681cff", "#89491bff", "#97b520ff", 
+    "#f7e174ff", "#2019a4ff", "#aec3d6ff", "#2e8b57ff", "#696969ff", 
+    "#50009aff", "#dd8b33ff", "#730606ff", "#737e00ff", "#803d80ff"
+  )
+)
+
+# Join the pixel_counts with the landuse_mapping
+pixel_counts <- pixel_counts %>%
+  left_join(landuse_mapping, by = "value")
+
+# Ensure landuse is ordered by the numeric value
+pixel_counts <- pixel_counts %>%
+  mutate(landuse = factor(landuse, levels = landuse_mapping$landuse[order(landuse_mapping$value)]))
+
+# Retrieve exact proportions for values under 0.001
+low_proportion_values <- pixel_counts %>% 
+  filter(proportion < 0.001) %>%
+  select(value, landuse, proportion)
+
+# Print out the values for raster values under 0.001
+print(low_proportion_values)
+
+# Calculate total hectares for landuse types with low proportions (<0.001)
+ha_count <- pixel_counts %>% 
+  filter(proportion < 0.001) %>%
+  select(value, landuse, area_ha, proportion)
+
+print(ha_count)
+
+# Plot proportions with area subtitle
+jpeg("pixelsprop_berlinonly_elc10_crops_osm_proportion.jpeg", height = 800, width = 1550, res = 200)
+berlinuse_prop <- ggplot(pixel_counts, aes(x = proportion, y = landuse, fill = landuse)) +
+  geom_bar(stat = "identity") +  # Create horizontal bars
+  geom_text(aes(x = proportion + max(pixel_counts$proportion) * 0.05,  # Increase offset for labels
+                label = ifelse(proportion < 0.001, "<0.001", round(proportion, 3))),  
+            size = 3, color = "black") +  # Adjust label size
+  labs(x = "Proportion", y = "  ", title = "Land composition in Berlin city", 
+       subtitle = paste("Total Area: ", round(total_area_ha, 2), " hectares")) +
+  scale_fill_manual(values = setNames(pixel_counts$color, pixel_counts$landuse)) +  # Apply custom color palette
+  theme_clean() +
+  theme(
+    axis.text.y = element_text(size = 8, margin = margin(r = 5)),  # Adjust label size
+    axis.text.x = element_text(size = 10),  # Adjust label size
+    legend.position = "none"  # Remove legend if unnecessary
+  ) +
+  xlim(0, max(pixel_counts$proportion) * 1.3)  # Extend x-axis further to fit labels
+
+print(berlinuse_prop)
+
+dev.off()
+
+print(berlinuse_prop)
+```
+
+# Step 3 - Parameter calculation to inform Expert elicitation
+
+In order to increase the precision and reduce bias from our expert elicitated values we will provide parameters to inform charateristics of the landscape in our study area, reducing the quantity of assumptions made by the expert. 
+
+We will provide the size of the polygons for each landuse and we will provide a measurement of disturbance associated with each landuse. 
+
+For both size and disturbance we will calculate median, minimum and maximum value. Minimum and maximum  values will be used in a preliminary expert survey to obtain a range of plausible suitability scores. Median values will we provided in the expert survey to obtain final scores. In this second survey, experts will be presented with a preset suitability score inside the plausible range (obtained in the first survey). Then the experts will be asked on their agreement with these scores until a final score is obtained.
+
+ In Herrman et al. 2023 disturbance is measured as the position of the urban dry grasslands studied under and urban gradient. To account for this urban gradient instead of distance to urban core which has been disproved by some sources  (eg. Alberti, Botsford & Cohen, 2001), they calculate the proportion of impervious surface at 3 different radii: 100m, 500m and 1000m. We will follow a similar approach in which we will breakdown our raster in polygons, calculate centroids (centre of polygons), group them by landuse (raster value). And them apply buffer  zones to calculate proportions of landuse 1 which is artificial land and accounts for all types of impervious surfaces as a measurement of urban gradient.
+
+We chose to generate only 1000 m radius buffer zones, as  they have been proven significant predictors of shannon diversity (highest correlation index) and richness (second highest correlation index) in wildbees and account for the best correlation index with pollination network metrics both at species and genus level in Herrman et al. 2023.We performed a stratified random sampling of buffer zones based on the proportion of each type of landuse in our study area. Sample sizes per landuse were calculated to ensure an statistical power of 95%. We decided to follow this apporach instead of working with every polygon due to computional power constrains. The median, minimum and maximum proportion of landuse 1  (artifical land= impervious surface) per landuse of the sample polygons was saved into a csv.
+
+### A - Polygon sizes calculation and generation of bufferzones.
+
+This process involves the conversion of our final map (in a raster format) to a vector format. The next step is to extract the area of each polygon and finally summarise the area per landuse category.
+
+For the following steps we will generate bufferzones of 1000 m radius for each polygon, these bufferzones we will drawn using the centroid of each polygon as centre.
+
+```{r eval=FALSE, include=T}
+#Load libraries:
+library(terra)
+library(sf)
+library(data.table)
+library(tidyverse)
+library(exactextractr)
+library(progress)
+library(parallel)
+library(future)
+citation("future")
+# Load raster
+raster_path <- "GIS\\02_LAYERS_THESIS_RASTERS\\land_use_berlin_city_elc10_crops_osm.tif"
+landuse_raster <- rast(raster_path)
+
+# Convert raster to polygons
+landuse_vector <- as.polygons(landuse_raster, dissolve = TRUE)
+landuse_sf <- st_as_sf(landuse_vector) %>% st_collection_extract("POLYGON") %>% st_cast("POLYGON")
+landuse_sf$landuse <- exact_extract(landuse_raster, landuse_sf, fun = "mode")
+landuse_sf <- landuse_sf[!is.na(landuse_sf$landuse), ]
+landuse_sf$area_sqm <- round(as.numeric(st_area(landuse_sf)), 4)
+
+# Save land use polygons
+st_write(landuse_sf[, c("geometry", "landuse")], "landuse_polygons.shp", append = FALSE)
+
+
+# Calculate median and total area per land class
+summary_area_results <- landuse_sf%>%
+  group_by(landuse) %>%
+  summarise(
+    median_area_sqm = round(median(area_sqm, na.rm = TRUE), 2),
+    min_area_sqm = round(min(area_sqm, na.rm = TRUE), 2),
+    max_area_sqm = round(max(area_sqm, na.rm = TRUE), 2),
+    total_area_sqm = round(sum(area_sqm, na.rm = TRUE), 2),
+    median_area_ha = round(median(area_sqm / 10000, na.rm = TRUE), 2),
+    min_area_ha = round(min(area_sqm / 10000, na.rm = TRUE), 2),
+    max_area_ha = round(max(area_sqm / 10000, na.rm = TRUE), 2),
+    total_area_ha = round(sum(area_sqm / 10000, na.rm = TRUE), 2), 
+    .groups = 'drop'  # Ensure that no grouping is left behind
+  )
+
+
+# Ensure summary_area_results is a data.frame
+summary_area_results <- as.data.frame(summary_area_results)
+
+summary_area_results <- summary_area_results %>% select(-geometry)
+str(summary_area_results)
+
+# Now, save the results to CSV
+fwrite(as.data.frame(summary_area_results), "summary_area_results_clean.csv", row.names = FALSE)
+
+# Calculate centroids and buffers
+centroids <- st_centroid(landuse_sf)
+st_write(centroids[, c("geometry", "landuse")], "polygon_centroids.shp", append = FALSE)
+
+# Create buffer zones (1000m radius)
+plan(multisession, workers = max(2, detectCores() - 2))
+buffer_1000m_sf <- st_buffer(centroids, 1000)
+st_write(buffer_1000m_sf, "buffer_1000m_zones.shp", append = FALSE)
+
+
+```
+
+### B - Stratified sampling of buffer zones and calculation of disturbance measure
+
+```{r eval=FALSE, include=T}
+#Loading libraries:
+library(sf)
+library(tidyverse)
+
+# Reading neccesary shapefiles
+buffer_zones <- st_read("buffer_1000m_zones.shp")
+landuse <- st_read("landuse_polygons.shp")
+
+# Stratififed sampling of bufferzones per landuse -------------------------
+
+# Convert buffer zones to the same projection (EPSG 3035)
+buffer_zones <- st_transform(buffer_zones, crs = 3035)
+landuse <- st_transform(landuse, crs = 3035)
+
+# Drop geometry to work with attributes
+buffer_zones_df <- st_drop_geometry(buffer_zones)
+
+# Exclude landuse 1 from consideration (if intended)
+buffer_zones_df <- buffer_zones_df %>% filter(landuse != 1)
+
+# Count land use occurrences
+landuse_counts <- table(buffer_zones_df$landuse)
+
+# Calculate proportions
+landuse_proportions <- data.frame(
+  landuse = as.numeric(names(landuse_counts)),
+  count = as.vector(landuse_counts),
+  proportion = as.vector(landuse_counts) / sum(landuse_counts)
+)
+
+# Function to calculate required sample size based on statistical power
+sample_size_per_landuse <- function(p, margin_error = 0.05, confidence_level = 0.95) {
+  Z <- qnorm(1 - (1 - confidence_level) / 2)  # Z-score for confidence level (1.96 for 95%)
+  n <- (Z^2 * p * (1 - p)) / margin_error^2
+  return(ceiling(n))  # Round up to ensure enough samples
+}
+
+# Apply sample size calculation per land use class
+landuse_proportions$sample_size <- mapply(sample_size_per_landuse, landuse_proportions$proportion)
+
+# Print the calculated sample sizes
+print("Calculated Sample Sizes per Land Use Class:")
+print(landuse_proportions)
+
+# Initialize empty list for sampled buffer zones
+sampled_zones <- list()
+selected_buffers <- buffer_zones[0, ]  # Creates an empty sf object with the same structure as buffer_zones
+
+# Stratified random sampling to fulfill quotas for statistical power of 95%
+# We will randomly sample from available buffer zones for each landuse class
+sample_stratified_random <- function(buffer_zones, landuse_proportions) {
+  
+  sampled_zones <- vector("list", length(landuse_proportions$landuse))  # Pre-allocate list
+  
+  for (idx in seq_along(landuse_proportions$landuse)) {
+    landuse_class <- landuse_proportions$landuse[idx]
+    class_sample_size <- landuse_proportions$sample_size[idx]
+    
+    message(sprintf("Processing land use class: %s (%d/%d)", landuse_class, idx, length(landuse_proportions$landuse)))
+    
+    # Filter buffer zones for the current landuse class
+    available_buffers <- buffer_zones %>% filter(landuse == landuse_class)
+    
+    # If there are fewer buffers than needed, take all available
+    if (nrow(available_buffers) < class_sample_size) {
+      selected_class_buffers <- available_buffers
+      message(sprintf("  - Only %d available, selecting all for %s", nrow(available_buffers), landuse_class))
+    } else {
+      # Randomly sample required number of buffers
+      selected_class_buffers <- available_buffers %>%
+        slice_sample(n = class_sample_size, replace = FALSE)
+    }
+    
+    message(sprintf("Finished selecting %d buffers for %s\n", nrow(selected_class_buffers), landuse_class))
+    
+    sampled_zones[[idx]] <- selected_class_buffers
+  }
+  
+  return(do.call(rbind, sampled_zones))  # Combine all sampled buffers
+}
+
+# Apply the optimized stratified non-overlapping sampling
+selected_buffers <- sample_stratified_random(buffer_zones, landuse_proportions)
+
+# Save the sampled buffer zones
+st_write(selected_buffers, "sampled_buffer_zones_random.shp", append = FALSE)
+
+# Print summary of sampled buffers
+print("Final sampled buffer zones summary:")
+print(table(selected_buffers$landuse))
+
+# Calculation of proportion of landuse 1 (disturbance measure) ------------------------------
+
+# Define fixed buffer area (π * r^2 for a 1000m radius buffer)
+buffer_area <- pi * (1000^2)
+
+# Force CRS to EPSG 3035 for consistency
+selected_buffers <- st_transform(selected_buffers, 3035)
+landuse <- st_transform(landuse, 3035)
+
+# Filter only landuse type 1 polygons for intersection
+landuse1 <- landuse %>% filter(landuse == 1)
+
+# Ensure buffer has a unique ID and landuse column
+if (!"buffer_id" %in% names(selected_buffers)) {
+  selected_buffers$buffer_id <- 1:nrow(selected_buffers)
+}
+
+# Ensure geometries are valid
+selected_buffers <- st_make_valid(selected_buffers)
+landuse1 <- st_make_valid(landuse1)
+
+# Disable spherical geometry to ensure correct planar calculations
+sf_use_s2(FALSE)
+
+# Perform intersection to find overlapping landuse1 polygons within buffers
+interaction <- st_intersection(selected_buffers, landuse1)
+
+# Stop if no intersection is found
+if (nrow(interaction) == 0) {
+  stop("No spatial intersection found. Check CRS (should be EPSG:3035) and geometry validity.")
+} else {
+  message("Intersection successful.")
+}
+
+# Retain landuse value from buffer zones (not landuse 1 from polygons)
+interaction <- interaction %>%
+  select(buffer_id, landuse, geometry)
+
+# Compute intersection area
+interaction$area <- st_area(interaction)
+
+# Summarize landuse 1 area per buffer while keeping buffer landuse
+message("Summarizing landuse 1 area per buffer...")
+landuse1_area <- interaction %>%
+  group_by(buffer_id) %>%
+  summarise(landuse1_area = sum(area, na.rm = TRUE), .groups = 'drop')
+
+# Debugging: Print first few rows
+print(head(landuse1_area))
+
+# Convert selected_buffers to dataframe before join
+selected_buffers_df <- selected_buffers %>%
+  st_drop_geometry() %>%  
+  select(buffer_id, landuse)
+
+buffer_proportions <- selected_buffers_df %>%
+  left_join(landuse1_area, by = "buffer_id") %>%
+  mutate(
+    landuse1_area = coalesce(as.numeric(landuse1_area), 0),  # Convert to numeric
+    proportion_landuse1 = (landuse1_area / as.numeric(buffer_area)) * 100  # Ensure buffer_area is numeric
+  ) %>%
+  select(buffer_id, landuse, proportion_landuse1)
+
+# Debugging: Check computed proportions
+message("Checking computed proportions...")
+print(summary(buffer_proportions$proportion_landuse1))
+
+# Summarizing statistics (median, max, min) grouped by landuse of buffer zones
+message("Summarizing statistics grouped by buffer zone landuse...")
+summary_stats <- buffer_proportions %>%
+  group_by(landuse) %>%
+  summarise(
+    median_proportion =round(median(proportion_landuse1, na.rm = TRUE), 2),
+    max_proportion = round(max(proportion_landuse1, na.rm = TRUE), 2),
+    min_proportion = round(min(proportion_landuse1, na.rm = TRUE),2)
+  )
+
+# Print and save results
+print(summary_stats)
+write.csv(summary_stats, "landuse1_proportion_summary.csv", row.names = FALSE)
+message("Landuse 1 proportion summary saved to 'landuse1_proportion_summary.csv'.")
+
+
+```
+
+### C - Generating preset, high and low values for second expert survey
+After obtaining possible ranges of suitability score (the proportion of each type of landcover that can potential provide the asked resource, either nesting or floral resources), we transfer the answers to a long format csv with the following variables:
+landcover, parameter, resource, value, Flight_HcMin and Flight_HcMax. The last two categories correspond to the minimum and maximim expected values of the flight range of *Hyaleus communis* in metres. 
+
+In this script we will generate the preset scores to present in our survey to our experts. Assuming that the provided range for each resource in each landcover has an underliying normal distribution. We will extract, the following percentiles: 5%, 25%, 50%, 75% and 95%.
+
+In our survey we will use 25, 50 and 75 as initial conditions for each landcover under different versions of the survey, higher and lower rank values in case of disagreement will be presented the range of values between the present and the next calculated percentile.
+
+```{r eval=FALSE, include=T}
+
+#process:
+
+library(tidyverse)
+
+
+data <- read.csv("Survey results_ scores/Ranges_longformat.csv")
+str(data)
+
+# Reshape: Pivoting to ensure each (Landcover, Resource) has one row
+data_wide <- data %>%
+  pivot_wider(
+    id_cols = c(Landcover, Resource),
+    names_from = Parameter, 
+    values_from = Value
+  ) %>%
+  rename(Min_Value = Min, Max_Value = Max)
+
+# Check structure after transformation
+print(data_wide)
+
+# Function to generate preset percentiles from normal distribution
+generate_suitability_presets <- function(min_value, max_value) {
+  mean_value <- (min_value + max_value) / 2
+  sd_value <- (max_value - min_value) / 4  # 95% CI approximation
+  
+  percentiles <- c(0.05, 0.25, 0.5, 0.75, 0.95)
+  presets <- round(qnorm(percentiles, mean = mean_value, sd = sd_value), 2)
+  
+  names(presets) <- c("preset_5", "preset_25", "preset_50", "preset_75", "preset_95")
+  return(as.list(presets))
+}
+
+# Apply function to dataset
+result_data <- data_wide %>%
+  rowwise() %>%
+  mutate(presets = list(generate_suitability_presets(Min_Value, Max_Value))) %>%
+  unnest_wider(presets) %>%
+  select(Landcover, Resource, Min_Value, Max_Value,
+         starts_with("preset_"))
+
+# Save the final structured dataset to CSV
+write.csv(result_data, "suitability_survey_values.csv", row.names = FALSE)
+
+# Print first few rows to check output
+head(result_data)
+
+### calculations for flight ranges:-----
+
+
+# Manually input the minimum and maximum flight range values
+Flight_HcMin <- 15  # Example minimum range
+Flight_HcMax <- 1200  # Example maximum range
+
+
+flight_presets <- generate_suitability_presets(Flight_HcMin, Flight_HcMax)
+
+result_data <- data.frame(
+  Resource = "Flight_range",
+  Min_Value = Flight_HcMin,
+  Max_Value = Flight_HcMax,
+  preset_5 = flight_presets$preset_5,
+  preset_25 = flight_presets$preset_25,
+  preset_50 = flight_presets$preset_50,
+  preset_75 = flight_presets$preset_75,
+  preset_95 = flight_presets$preset_95
+)
+
+# Save the final structured dataset to CSV
+write.csv(result_data, "flight_suitability_values.csv", row.names = FALSE)
+
+```
+
+# Step 4 - Aggregation of expert responses
+
+After obtaining the scores from our expert survey we are going to aggregate the responses by calculate the average value among responses. As some answers were provided in range format, we will calculate the midpoint of those ranges first, and then use this value for obtaining the final scores.
+Midpoint calculation was done in excel.
+Our data set included many different land classes but for modelling purposes we will focus only on grasslands.
+
+```{r eval=FALSE, include=T}
+library(tidyverse)
+#load dataset and filter for grasslands
+data <- read.csv("Survey results_ scores/surveyEE/EE_scores_simple_midpoint.csv")
+
+
+#calculating average between scores for final scores and saving as new csv:
+
+data_avg <- data%>% 
+  mutate(GNavg = rowMeans(select(., GN1,GN2), na.rm = TRUE)) %>% 
+  mutate(CNavg = rowMeans(select(., CN1,CN2), na.rm = TRUE)) %>% 
+  mutate(SPavg = rowMeans(select(., SPFL1,SPFL2), na.rm = TRUE)) %>% 
+  mutate(SUMavg = rowMeans(select(., SUMFL1,SUMFL2), na.rm = TRUE)) %>% 
+  mutate(AUTavg = rowMeans(select(., AUTFL1,AUTFL2), na.rm = TRUE)) %>% 
+  select(c(1,12:16),)
+
+write.csv2(data_avg, "Survey results_ scores/surveyEE/final_scores.csv")
+```
+
+
+# Step 5 - Modelling:
+
+In this section we will recreate Zulian et al. (2013) model in the natural and seminatural grasslands of Berlin for Ground and Cavity nesting bees with different flight ranges based on their body size category (small, medium and big) in summer. When modelling pollinators classified as big (which posses a flight range 4800 m) we reduced the resolution of the modelling scenarios by aggregating pixels obtaining a final resolution of 100 sqm.
+
+## Libraries 
+
+```{r eval=FALSE, include=T}
+library(terra)
+library(tidyverse)
+library(sf)
+library(viridis)
+library(ggthemes)
+library(patchwork)
+library(ggspatial)
+```
+
+## Modelling process 
+In this section, using the suitability scores obtained in step 4 as an input we will first generate a nesting suitability map per nesting type. Then we will generate a foraging suitability map per body size class. Finally we will combine both nesting and foraging suitability maps to generate the rpp (relative pollination potential) map.
+
+```{r eval=FALSE, include=T}
+## Load scores and landcover raster -----------------------------------------
+
+scores <- read.csv2("Survey results_ scores/surveyEE/final_scores.csv")
+
+landcover_codes <- tibble(
+  Landcover = c("Other cropland", "Woodland", "Grassland", 
+                "Bareland", "Allotments", "Cemetery", "Parks", 
+                "Cereal monoculture", "Flowered crop"),
+  Landcover_code = c(2, 3, 5, 6, 9, 10, 11, 21, 22)
+)
+
+scores <- left_join(scores, landcover_codes, by = "Landcover")
+
+landcover <- rast("GIS/02_LAYERS_THESIS_RASTERS/land_use_berlin_city_elc10_crops_osm.tif")
+
+## Set mask to work only on sampled landcovers ------
+valid_codes <- unique(na.omit(scores$Landcover_code))
+model_mask <- classify(landcover, 
+                       rcl = matrix(cbind(valid_codes, rep(1, length(valid_codes))), ncol = 2),
+                       others = NA) == 1
+model_mask <- !is.na(model_mask)
+
+landcover_masked <- mask(landcover, model_mask, maskvalues = FALSE)
+unique(landcover_masked)
+
+## Prepare parameters for modelling scenarios -------
+
+# Flight ranges
+flight_ranges <- tibble(
+  size = c("small", "medium", "large"),
+  range_m = c(407.6, 529.5, 4800)
+)
+
+scenarios <- expand_grid(season = "SUMavg", size = flight_ranges$size)
+output_dir <- "output/rpp_maps"
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+
+## Generating functions for modelling -------------------------------------------------------
+
+# To generate suitability map (assignment of scores to pixels per landclass)
+create_suitability_map <- function(landcover, score_table, score_col) {
+  cat("Creating suitability map for", score_col, "\n")
+  score_sym <- rlang::sym(score_col)
+  score_lookup <- score_table %>%
+    select(Landcover_code, !!score_sym) %>%
+    filter(!is.na(Landcover_code), !is.na(!!score_sym)) %>%
+    distinct()
+  score_vec <- deframe(score_lookup)
+  lc_vals <- as.numeric(values(landcover))
+  suitability_vals <- rep(NA_real_, length(lc_vals))
+  for (code_char in names(score_vec)) {
+    code_num <- as.numeric(code_char)
+    suitability_vals[lc_vals == code_num] <- score_vec[[code_char]]
+  }
+  suitability <- landcover
+  values(suitability) <- suitability_vals
+  return(suitability)
+}
+
+
+# kernel window to weight floral resources based on their distance (is the decay function described by lonsdorf were floral resources decrease exponentially with increased distance), using flight ranges as the maximum extend of the window
+create_exponential_kernel <- function(radius, res) {
+  size <- ceiling(radius / res)
+  xy <- expand.grid(x = -size:size, y = -size:size)
+  d <- sqrt(xy$x^2 + xy$y^2) * res
+  lambda <- log(2) / radius
+  kernel_vals <- exp(-lambda * d)
+  kernel <- matrix(kernel_vals, nrow = 2 * size + 1)
+  kernel / sum(kernel)
+}
+
+#Smoothing of floral scores using the kernel (decay function) only considering valid landcovers (exclusion of artificial land and water as they do not provide nesting or floral resources for pollinators, and exclusion of landclasses accounting for less than 0.001 percent of the surface due to lack of representativity)
+smooth_within_mask_terra <- function(r, kernel, mask) {
+  r_masked <- mask(r, mask, maskvalues = FALSE)
+  binary_mask <- mask
+  values(binary_mask) <- ifelse(!is.na(values(mask)), 1, 0)
+  weight_sum <- focal(binary_mask, w = kernel, na.policy = "only", pad = TRUE)
+  r_smooth <- focal(r_masked, w = kernel, na.policy = "only", pad = TRUE)
+  r_smooth / weight_sum
+}
+
+## Nesting Suitability Maps ------------------------------------------------
+
+nesting_types <- c("GNavg", "CNavg")
+nesting_maps <- list()
+
+cat("Creating nesting maps...\n")
+for (nest_col in nesting_types) {
+  cat("  Processing", nest_col, "\n")
+  nesting_map <- create_suitability_map(landcover_masked, scores, nest_col)
+  nest_name <- ifelse(nest_col == "GNavg", "Ground", "Cavity")
+  writeRaster(nesting_map, file.path(output_dir, paste0("Nesting_", nest_name, ".tif")), overwrite = TRUE)
+  nesting_maps[[nest_col]] <- nesting_map
+}
+cat("Nesting maps complete.\n\n")
+
+## Floral Suitability Maps -------------------------------------------------
+
+for (i in 1:nrow(scenarios)) {
+  cat("Processing floral suitability for scenario", i, "of", nrow(scenarios), "\n")
+  
+  season <- scenarios$season[i]
+  size_class <- scenarios$size[i]
+  flight_range <- filter(flight_ranges, size == size_class)$range_m
+  resolution <- if (size_class == "large") res(landcover_masked)[1] * 10 else res(landcover_masked)[1]
+  scenario_base <- paste(season, size_class, sep = "_")
+  
+  floral_raw <- create_suitability_map(landcover_masked, scores, season)
+  
+  #for large bee species reducing resolution to 100m, due to computional limitations modelling such a large flight range
+  if (size_class == "large") {
+    floral_map <- aggregate(floral_raw, fact = 10, fun = mean, expand = TRUE, na.rm = TRUE)
+    kernel <- create_exponential_kernel(flight_range, res(floral_map)[1])
+    
+    mask_agg <- aggregate(model_mask, fact = 10, fun = min, na.rm = TRUE) == 1 #aggregate model_mask to match resolution
+    smoothed <- smooth_within_mask_terra(floral_map, kernel, mask_agg)
+    
+    # Apply mask after smoothing to eliminate artificial values generated in non suitable landcovers due to the decay function
+    
+    floral_smoothed <- mask(smoothed, mask_agg)
+    
+  } else {
+    kernel <- create_exponential_kernel(flight_range, resolution)
+    smoothed <- smooth_within_mask_terra(floral_raw, kernel, model_mask)
+    
+    #mask after smoothing
+    floral_smoothed <- mask(smoothed, model_mask)
+  }
+  
+  writeRaster(floral_smoothed, file.path(output_dir, paste0("FloralSuitability_", scenario_base, ".tif")), overwrite = TRUE)
+  cat("Saved:", scenario_base, "\n")
+}
+cat("All floral suitability maps generated.\n")
+
+## RPP Maps -----------------------------------------------------------------
+
+#calculated as the product of between nesting and floral scores per pixel
+for (i in 1:nrow(scenarios)) {
+  cat("Processing rpp maps for scenario", i, "\n")
+  
+  season <- scenarios$season[i]
+  size_class <- scenarios$size[i]
+  scenario_base <- paste(season, size_class, sep = "_")
+  floral_smoothed <- rast(file.path(output_dir, paste0("FloralSuitability_", scenario_base, ".tif")))
+  
+  for (nest_col in nesting_types) {
+    nest_map <- nesting_maps[[nest_col]]
+    #aggregate nesting map to 100m resolution for large bees
+    nest_map_resampled <- if (!compareGeom(nest_map, floral_smoothed, stopOnError = FALSE)) {
+      resample(nest_map, floral_smoothed, method = "near")
+    } else {
+      nest_map
+    }
+    rpp_rast <- floral_smoothed * nest_map_resampled
+    nest_name <- ifelse(nest_col == "GNavg", "Ground", "Cavity")
+    writeRaster(rpp_rast, file.path(output_dir, paste0("rpp_Full_", nest_name, "_", scenario_base, ".tif")), overwrite = TRUE)
+  }
+  cat("Saved RPP maps for", scenario_base, "\n")
+}
+cat("All rpp maps generated.\n")
+
+```
+
+
+## Graphical representation 
+
+In this section we will generate graphical representations of the suitability and rpp maps.
+
+```{r eval=FALSE, include=T}
+## Function to convert terra raster to data frame for plotting in ggplot and other preparations------------
+
+rast_to_df <- function(rast, layer_name) {
+  # terra::as.data.frame converts raster cells to dataframe, xy=TRUE adds coordinates
+  df <- as.data.frame(rast, xy = TRUE, na.rm = FALSE) 
+  
+  # Rename the raster value column to layer_name
+  # The raster value column usually has a default name like 'layer' or the raster layer name
+  val_col <- names(df)[3]
+  colnames(df)[3] <- layer_name
+  
+  return(df)
+}
+
+# Define landcover codes and names
+landcover_names <- c(
+  "2" = "Other cropland", "3" = "Woodland", "5" = "Grassland", "6" = "Bareland",
+  "9" = "Allotments", "10" = "Cemetery", "11" = "Parks", "21" = "Cereal monoculture",
+  "22" = "Flowered crop"
+)
+
+
+## Generating faceted plots for results----------------------------------
+
+### Nesting suitability ----
+
+#load data
+ground_raster <- rast("output/rpp_maps/Nesting_Ground.tif")
+cavity_raster <- rast("output/rpp_maps/Nesting_Cavity.tif")
+
+#converting to df
+df_ground <- rast_to_df(ground_raster, "Ground_Suitability")
+df_cavity <- rast_to_df(cavity_raster, "Cavity_Suitability")
+
+unique(df_ground$Ground_Suitability)
+unique(df_cavity$Cavity_Suitability)
+
+# Join by coordinates
+nesting_combined <- full_join(df_ground, df_cavity, by = c("x", "y"))
+
+#To long format
+nesting_long <- nesting_combined %>%
+  pivot_longer(cols = c(Ground_Suitability, Cavity_Suitability),
+               names_to = "NestingType",
+               values_to = "Suitability") %>%
+  mutate(NestingType = ifelse(NestingType == "Ground_Suitability", "Ground", "Cavity")) 
+
+
+nesting_plot <- ggplot(nesting_long) +
+  geom_raster(aes(x = x, y = y, fill = Suitability)) +
+  scale_fill_viridis_c(option = "viridis", na.value = "transparent", 
+                       limits = c(min(nesting_long$Suitability), 
+                                  max(nesting_long$Suitability))) +
+  coord_equal() +
+  facet_wrap(~ NestingType, ncol = 2) +
+  theme_void() +
+  annotation_scale(
+    location = "bl",            # bottom left
+    width_hint = 0.2,           # relative width
+    bar_cols = c("black", "white"),
+    text_cex = 0.7,
+    unit_category = "metric",
+    pad_x = unit(1, "cm"),          # horizontal push away from edge
+    pad_y = unit(0.5, "cm")    # ensures km/m labels
+  ) +
+  annotation_north_arrow(
+    location = "tl",            # top left
+    which_north = "true",
+    style = north_arrow_fancy_orienteering, # or north_arrow_minimal()
+  height = unit(1, "cm"),               # arrow height
+  width  = unit(1, "cm"),               # arrow width
+  pad_x = unit(1, "cm"),
+  pad_y = unit(0.5, "cm")
+  )+
+  labs(fill = "Suitability", title = "Nesting Suitability Maps") +
+  theme(strip.text = element_text(size = 12))
+
+ggsave(filename = "figures/main/nesting_maps_facet.png", plot = nesting_plot, width = 10, height = 6, dpi = 600)
+
+
+### Floral suitability -----
+
+# List floral raster files
+floral_files <- list.files("output/rpp_maps", pattern = "FloralSuitability_.*\\.tif$", full.names = TRUE)
+
+# Extract bee size from filename for labeling
+library(stringr)
+floral_info <- tibble(
+  file = floral_files,
+  size = str_extract(floral_files, "small|medium|large")
+)
+
+# Function to load and convert raster to df with size label
+floral_dfs <- floral_info %>%
+  mutate(df = map2(file, size, ~ {
+    r <- rast(.x)
+    df <- rast_to_df(r, "Floral_Suitability")
+    df$Bee_Size <- .y
+    df
+  }))
+
+# Combine all into one dataframe
+floral_long <- bind_rows(floral_dfs$df)
+floral_long <- floral_long %>%
+  mutate(Bee_Size = str_to_title(Bee_Size))
+
+# Plotting floral suitability by bee size
+floral_plot <- ggplot(floral_long) +
+  geom_raster(aes(x = x, y = y, fill = Floral_Suitability)) +
+  scale_fill_viridis_c(option = "viridis", na.value = "transparent") +
+  coord_equal() +
+  facet_wrap(~ Bee_Size, ncol = 3) +
+  theme_void() +
+  annotation_scale(
+    location = "bl",            # bottom left
+    width_hint = 0.2,           # relative width
+    bar_cols = c("black", "white"),
+    text_cex = 0.5,
+    unit_category = "metric",
+    pad_x = unit(0, "cm"),          
+    pad_y = unit(0, "cm")    
+  ) +
+  annotation_north_arrow(
+    location = "tl",            # top left
+    which_north = "true",
+    style = north_arrow_fancy_orienteering, # or north_arrow_minimal()
+  height = unit(0.8, "cm"),               # arrow height
+  width  = unit(0.8, "cm"),               # arrow width
+  pad_x = unit(0, "cm"),
+  pad_y = unit(0.2, "cm")
+  )+
+  labs(fill = "Suitability", title = "Foraging Suitability Maps")
+
+ggsave("figures/main/floral_suitability_maps.png", floral_plot, width = 16, height = 8, scale=0.6, dpi = 650)
+
+
+
+### RPP maps ------------
+
+rpp_files <- list.files("output/rpp_maps", pattern = "^rpp_Full_.*\\.tif$", full.names = TRUE)
+
+rpp_info <- tibble(
+  file = rpp_files,
+  NestingType = str_extract(rpp_files, "Ground|Cavity"),
+  Bee_Size = str_extract(rpp_files, "small|medium|large")
+)
+
+rpp_dfs <- rpp_info %>%
+  mutate(df = map2(file, NestingType, ~ {
+    r <- rast(.x)
+    df <- rast_to_df(r, "rpp_Value")
+    df$NestingType <- .y
+    df
+  })) %>%
+  mutate(df = map2(df, Bee_Size, ~ mutate(.x, Bee_Size = .y)))
+
+rpp_long <- bind_rows(rpp_dfs$df)
+rpp_long <- rpp_long %>%
+  mutate(Bee_Size = str_to_title(Bee_Size))
+
+# Plot rpp faceted by NestingType and Bee_Size (2 x 3 grid)
+
+rpp_plot <- ggplot(rpp_long) +
+  geom_raster(aes(x = x, y = y, fill = rpp_Value)) +
+  scale_fill_viridis_c(option = "viridis", na.value = "transparent") +
+  coord_equal() +
+  facet_wrap(NestingType ~ Bee_Size, ncol= 3) +
+  theme_void() +
+  annotation_scale(
+    location = "bl",            # bottom left
+    width_hint = 0.2,           # relative width
+    bar_cols = c("black", "white"),
+    text_cex = 0.5,
+    unit_category = "metric",
+    pad_x = unit(0, "cm"),          
+    pad_y = unit(0.3, "cm")    
+  ) +
+  annotation_north_arrow(
+    location = "tl",            # top left
+    which_north = "true",
+    style = north_arrow_fancy_orienteering, # or north_arrow_minimal()
+  height = unit(0.8, "cm"),               # arrow height
+  width  = unit(0.8, "cm"),               # arrow width
+  pad_x = unit(0, "cm"),
+  pad_y = unit(0.2, "cm")
+  )+
+  labs(fill = "RPP Value", title = "Relative Pollination Potential (RPP) Maps")
+
+ggsave("figures/main/rpp_maps_facet.png", rpp_plot, width = 20, height = 20, scale=0.5,  dpi = 800)
+
+
+  
+
+### RPP maps for only grasslands ----
+
+#We will also map coordinates from the grasslands sampled by Herrman et al. 2023.
+
+# Load field data with coordinates
+grass_points <- read_csv2("GIS/Coordinates_Herrman_ESPG4326.csv")  # update path as needed
+str(grass_points)
+
+# Convert to sf (projection WGS84 (EPSG:4326) )
+grass_points <- st_as_sf(grass_points, coords = c("Long","Lat"), crs = 4326)
+
+# Reproject to match rpp raster CRS
+rpp_crs <- crs(rast(rpp_files[1]))  # get CRS from one raster (is ESPG 3035)
+grass_points <- st_transform(grass_points, crs = rpp_crs)
+
+# Convert to a dataframe for plotting in ggplot
+field_points <- st_coordinates(grass_points) %>%
+  as_tibble() %>%
+  rename(x = X, y = Y)
+
+#prepping rpp maps for only grassland
+
+# Create grassland mask
+grass_mask <- (landcover_masked == 5)
+
+
+# File info with NestingType and Bee_Size
+rpp_info <- tibble(
+  file = rpp_files,
+  NestingType = str_extract(rpp_files, "Ground|Cavity"),
+  Bee_Size = str_extract(rpp_files, "small|medium|large")
+)
+
+# Load, mask, convert to df, add metadata
+rpp_dfs <- rpp_info %>%
+  mutate(df = map2(file, NestingType, ~ {
+    r <- rast(.x)
+    
+    # Ensure grass_mask is aligned with r
+    if (!terra::compareGeom(grass_mask, r, stopOnError = FALSE)) {
+      grass_aligned <- terra::resample(grass_mask, r, method = "near")
+    } else {
+      grass_aligned <- grass_mask
+    }
+    
+    # Mask with grassland areas
+    r_grass <- mask(r, grass_aligned, maskvalues = F, updatevalue = NA)
+    
+    # Convert to dataframe
+    df <- rast_to_df(r_grass, "RPP_Value")
+    df$NestingType <- .y
+    df
+  })) %>%
+  mutate(df = map2(df, Bee_Size, ~ mutate(.x, Bee_Size = str_to_title(.y))))
+
+
+rpp_long <- bind_rows(rpp_dfs$df)
+
+#check unique values per group
+unique(rpp_long$RPP_Value [rpp_long$Bee_Size == "Small"& rpp_long$NestingType == "Cavity"])
+unique(rpp_long$RPP_Value [rpp_long$Bee_Size == "Small"& rpp_long$NestingType == "Ground"])
+unique(rpp_long$RPP_Value [rpp_long$Bee_Size == "Medium"& rpp_long$NestingType == "Cavity"])
+unique(rpp_long$RPP_Value [rpp_long$Bee_Size == "Medium"& rpp_long$NestingType == "Ground"])
+unique(rpp_long$RPP_Value [rpp_long$Bee_Size == "Large"& rpp_long$NestingType == "Cavity"])
+unique(rpp_long$RPP_Value [rpp_long$Bee_Size == "Large"& rpp_long$NestingType == "Ground"])
+
+#Medium and Small bees have the same rpp values for the same nesting type. Large are the only ones with variation.
+
+
+rpp_plot <- ggplot(rpp_long) +
+  geom_raster(aes(x = x, y = y, fill = RPP_Value)) +
+  geom_point(data = field_points, aes(x = x, y = y), color = "red", size = 2) +
+  scale_fill_viridis_c(option = "viridis", na.value = "transparent") +
+  coord_equal() +
+  facet_grid(NestingType ~ Bee_Size) +
+  theme_void() +
+    annotation_scale(
+    location = "bl",            # bottom left
+    width_hint = 0.2,           # relative width
+    bar_cols = c("black", "white"),
+    text_cex = 0.5,
+    unit_category = "metric",
+    pad_x = unit(0, "cm"),          
+    pad_y = unit(0.3, "cm")    
+  ) +
+  annotation_north_arrow(
+    location = "tl",            # top left
+    which_north = "true",
+    style = north_arrow_fancy_orienteering, # or north_arrow_minimal()
+  height = unit(0.8, "cm"),               # arrow height
+  width  = unit(0.8, "cm"),               # arrow width
+  pad_x = unit(0, "cm"),
+  pad_y = unit(0.2, "cm")
+  )+
+  labs(
+    fill = "RPP Value",
+    title = "Relative Pollination Potential (RPP) in Grassland Areas\nwith Sampling Points"
+  )
+
+ggsave("figures/main/rpp_grassland_with_points.png", rpp_plot,width = 20, height = 20, scale=0.5,  dpi = 800)
+
+
+
+
+
+## RPP maps for appendix (RPP per landcover, excluding grasslands) --------
+
+# Load landcover raster 
+landcover_rast <- rast("GIS/02_LAYERS_THESIS_RASTERS/land_use_berlin_city_elc10_crops_osm.tif")
+landcover_full <- landcover_rast  # for masking
+
+# Convert landcover raster to dataframe with landcover code (optional, for reference)
+landcover_df <- rast_to_df(landcover_rast, "Landcover_code")
+
+#Define landcover codes and names 
+landcover_codes <- tibble(
+  Landcover = c("Other cropland", "Woodland", "Grassland", 
+                "Bareland", "Allotments", "Cemetery", "Parks", 
+                "Cereal monoculture", "Flowered crop"),
+  Landcover_code = c(2, 3, 5, 6, 9, 10, 11, 21, 22)
+)
+
+# Join landcover names to dataframe
+landcover_df <- landcover_df %>%
+  left_join(landcover_codes, by = "Landcover_code") %>%
+  mutate(Landcover = factor(Landcover, levels = landcover_codes$Landcover))
+
+# Load all RPP rasters from folder and organize into nested list 
+rpp_folder <- "output/rpp_maps"  # folder containing all RPP rasters
+
+# List all RPP raster files matching pattern
+rpp_files <- list.files(rpp_folder, pattern = "^rpp_Full_.*\\.tif$", full.names = TRUE)
+
+# Parse nesting type and bee size from filenames
+parse_names <- function(filename) {
+  base <- tools::file_path_sans_ext(basename(filename))
+  name_part <- str_remove(base, "^rpp_Full_")
+  parts <- str_split(name_part, "_", simplify = TRUE)
+  if (length(parts) < 2) stop("Filename format unexpected: ", filename)
+  list(nesting_type = parts[1], bee_size = parts[2])
+}
+
+# Create nested list for RPP rasters
+rpp_list <- list()
+
+for (f in rpp_files) {
+  parsed <- parse_names(f)
+  nesting <- parsed$nesting_type
+  bee <- parsed$bee_size
+  rast_obj <- rast(f)
+  if (!nesting %in% names(rpp_list)) rpp_list[[nesting]] <- list()
+  rpp_list[[nesting]][[bee]] <- rast_obj
+}
+
+# Create output directory if it doesn't exist
+appendix_dir <- "figures/appendix"
+dir.create(appendix_dir, showWarnings = FALSE, recursive = TRUE)
+
+# Function to convert raster to dataframe with coordinates and value
+rast_to_df <- function(r, value_name = "value") {
+  # Convert raster cells to dataframe with x,y, and value
+  df <- as.data.frame(r, xy = TRUE, na.rm = TRUE)
+  colnames(df) <- c("x", "y", value_name)
+  df
+}
+
+# Prepare metadata tibble for RPP files
+rpp_info <- tibble(
+  file = rpp_files,
+  NestingType = str_extract(rpp_files, "Ground|Cavity"),
+  Bee_Size = str_extract(rpp_files, "small|medium|large")
+) %>%
+  mutate(Bee_Size = str_to_title(Bee_Size), # Capitalize for nicer plotting
+         NestingType = factor(NestingType, levels = c("Ground", "Cavity")),
+         Bee_Size = factor(Bee_Size, levels = c("Large","Medium","Small" )))
+
+# Directory to save plots
+appendix_dir <- "figures/appendix"
+dir.create(appendix_dir, showWarnings = FALSE, recursive = TRUE)
+
+for (i in seq_len(nrow(landcover_codes))) {
+  lc_name <- landcover_codes$Landcover[i]
+  
+  # Optionally skip grassland or any other landcover you want
+  if (lc_name == "Grassland") next
+  
+  lc_code <- landcover_codes$Landcover_code[i]
+  
+  # Create landcover mask
+  land_mask <- landcover_full == lc_code
+  
+  # Prepare list to hold dataframes
+  rpp_dfs <- list()
+  
+  for (j in seq_len(nrow(rpp_info))) {
+    rpp_file <- rpp_info$file[j]
+    nesting_type <- rpp_info$NestingType[j]
+    bee_size <- rpp_info$Bee_Size[j]
+    
+    r <- rast(rpp_file)
+    
+    # Align mask CRS & resolution if needed
+    if (!terra::compareGeom(land_mask, r, stopOnError = FALSE)) {
+      aligned_mask <- terra::resample(land_mask, r, method = "near")
+    } else {
+      aligned_mask <- land_mask
+    }
+    
+    # Mask raster by landcover
+    r_masked <- mask(r, aligned_mask, maskvalues = F, updatevalue = NA)
+    
+    # Convert to dataframe
+    df <- rast_to_df(r_masked, "RPP_Value") %>% filter(!is.na(RPP_Value))
+    
+    if (nrow(df) == 0) next  # skip if no data
+    
+    # Add metadata columns
+    df$NestingType <- nesting_type
+    df$Bee_Size <- bee_size
+    
+    rpp_dfs[[length(rpp_dfs) + 1]] <- df
+  }
+  
+  # Combine all dfs into one long dataframe
+  combined_df <- bind_rows(rpp_dfs)
+  
+  if (nrow(combined_df) == 0) {
+    cat("No data for landcover:", lc_name, "- skipping.\n")
+    next
+  }
+  
+  combined_df$NestingType <- factor(combined_df$NestingType, levels = c("Ground", "Cavity"))
+  combined_df$Bee_Size <- factor(combined_df$Bee_Size, levels = c("Small", "Medium", "Large"))
+  
+  # Plot with facets
+  p <- ggplot(combined_df) +
+    geom_raster(aes(x = x, y = y, fill = RPP_Value)) +
+    scale_fill_viridis_c(option = "viridis", na.value = "transparent", limits = c(0, 1)) +
+    coord_equal() +
+    facet_grid(NestingType ~ Bee_Size) +
+    theme_void() +
+    annotation_scale(
+    location = "bl",            # bottom left
+    width_hint = 0.2,           # relative width
+    bar_cols = c("black", "white"),
+    text_cex = 0.5,
+    unit_category = "metric",
+    pad_x = unit(0, "cm"),          
+    pad_y = unit(0.3, "cm")    
+  ) +
+  annotation_north_arrow(
+    location = "tl",            # top left
+    which_north = "true",
+    style = north_arrow_fancy_orienteering, # or north_arrow_minimal()
+  height = unit(0.8, "cm"),               # arrow height
+  width  = unit(0.8, "cm"),               # arrow width
+  pad_x = unit(0, "cm"),
+  pad_y = unit(0.2, "cm")
+  )+
+    labs(
+      title = paste("RPP for landcover:", lc_name),
+      fill = "RPP Value"
+    )
+  
+  # Save plot
+  clean_name <- str_replace_all(tolower(lc_name), "\\s+", "_")
+  filename <- paste0("rpp_", clean_name, "_faceted.png")
+  
+  ggsave(filename = file.path(appendix_dir, filename), plot = p, width = 20, height = 14, scale= 0.5, dpi = 800)
+  
+  cat("Saved faceted RPP map for:", lc_name, "\n")
+}
+
+```
+
+
+# Step 6 - Pollination network recreation
+In this section we will first recreate the pollination networks sampled by Herrman et al. (2023) with our pollinator functional classification. After this we will graphically represent the networks per site at species level.
+
+## Network indices calculation
+In this section we will recreate the pollination networks sampled by Herrman applying our pollinator grouping system. Herrman et al. 2023 sampled pollination network from May to August during the season of 2021. We will filtered out data from May (named as month A) to work only with summer data. Herrman's dataset includes several pollinators groups from which we will only work with wildbees. Finally as in our modelling kleptoparasitic species will be excluded.
+
+After the calculation of the network indices we run null models for connectance, link richness and nestedness.
+
+
+```{r eval=FALSE, include=T}
+
+## Selecting species modeled (only wildbees, excluding kleptoparasitic species and honeybees)-----
+library(tidyverse)
+library(patchwork)
+
+
+#Load data:
+data <- read.csv("Data 21, herrman/network_herrman.csv")
+str(data)
+
+#Load species list grouping
+data2 <-  read.csv("Species_list_survey.csv")
+str(data2)
+data2 <- data2 %>% 
+  select(!X)
+
+#filter out observations from may, month A
+data <- data %>%
+  filter(Month != "A")
+  
+#left-join between interaction and grouping to keep the modelled species
+network_data <- data %>%
+  left_join(data2, by = c("Pollinator_species" = "Species"))
+
+str(network_data)
+
+#Exclude unmatched species (honeybee, butterflies, hoverflies and kleptoparasitic bees)
+network_data <- network_data %>%
+  filter(!is.na(Floral) & !is.na(Nesting) & !is.na(Body_class))
+
+length(unique(network_data$Pollinator_species))
+
+      
+#after the joining out of 66 species only 59 appear, this is probably because the species the missing species are present only in may, which we excluded earlier.
+
+
+## Proportion of each group representation in dataset for networks and modelling based on the number of species not observations (after exclusion of species from May)
+
+pal <- c("#39568CFF", "#73D055FF", "#1F968BFF")
+
+# Calculate unique species per Floral group
+floral_counts <- network_data %>%
+  group_by(Floral) %>%
+  summarise(n = n_distinct(Pollinator_species)) %>%
+  mutate(percentage = n / sum(n) * 100)
+
+floral_plot <- ggplot(floral_counts,
+                      aes(x = "", y = percentage, fill = Floral)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +
+  labs(title = "Floral preference", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Floral")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")),
+            position = position_stack(vjust = 0.5),
+            color = "black")
+
+
+# Calculate unique species per Nesting group
+nesting_counts <- network_data %>%
+  group_by(Nesting) %>%
+  summarise(n = n_distinct(Pollinator_species)) %>%
+  mutate(percentage = n / sum(n) * 100)
+
+nesting_plot <- ggplot(nesting_counts,
+                       aes(x = "", y = percentage, fill = Nesting)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +
+  labs(title = "Nesting Behaviour", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Nesting")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")),
+            position = position_stack(vjust = 0.5),
+            color = "black")
+
+
+# Calculate unique species per Body_class group
+body_class_counts <- network_data %>%
+  group_by(Body_class) %>%
+  summarise(n = n_distinct(Pollinator_species)) %>%
+  mutate(percentage = n / sum(n) * 100)
+
+body_class_plot <- ggplot(body_class_counts,
+                          aes(x = "", y = percentage, fill = Body_class)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = pal) +
+  labs(title = "Body Size Class", x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Body Size Class")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")),
+            position = position_stack(vjust = 0.5),
+            color = "black")
+
+
+# Combine and save
+combined_plot <- floral_plot + nesting_plot + body_class_plot + plot_layout(ncol = 3)
+
+ggsave("figures/pollinator_group_proportion_piecharts_network.jpg",
+       plot = combined_plot,
+       width = 12, height = 4, dpi = 300)
+
+## Generating matrix for recreating networks -------------------------------
+
+#For recreating the networks we will convert our dataset into a matrix where each column represents a pollinator group (high level) and each plant species represents a row. We will use the library bipartite
+str(network_data)
+
+#first generating grouping by nesting_bodysize:
+network_data <- network_data %>%
+  mutate(Pollinator_group = paste(Nesting, Body_class, sep = "_"))
+
+#pie chart plots of proportion o species belonging to these funxtional groups-----
+
+# Count unique species per functional group
+functional_group_counts <- network_data %>%
+  group_by(Pollinator_group) %>%
+  summarise(n = n_distinct(Pollinator_species)) %>%
+  mutate(percentage = n / sum(n) * 100)
+
+# Define a color palette with enough colors for your groups (adjust length as needed)
+group_colors <- c("#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725")
+
+legend_labels_all <- c(
+  "Ground_Large (>= 12 mm)"= "Ground nesting large-sized (>= 12 mm)",
+  "Ground_Medium (7-12 mm)" = "Ground nesting medium-sized (7-12 mm)",
+  "Ground_Small (<= 7 mm)" = "Ground nesting small-sized (<= 7 mm)",
+  "Cavity_Large (>= 12 mm)" = "Cavity nesting large-sized (>= 12 mm)",
+  "Cavity_Medium (7-12 mm)" = "Cavity nesting medium-sized (7-12 mm)",
+  "Cavity_Small (<= 7 mm)"= "Cavity nesting small-sized (<= 7 mm)"
+)
+
+
+functional_group_counts <- functional_group_counts %>%
+  mutate(Pollinator_group = factor(Pollinator_group, levels = names(legend_labels_all)))
+
+# Plot pie chart
+functional_group_plot <- ggplot(functional_group_counts,
+                                aes(x = "", y = percentage, fill = Pollinator_group)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar(theta = "y") +
+  scale_fill_manual(values = group_colors, labels= legend_labels_all) +
+  labs(x = NULL, y = NULL) +
+  theme_void() +
+  guides(fill = guide_legend(title = "Functional Group")) +
+  geom_text(aes(label = paste0(round(percentage, 1), "%")),
+            position = position_stack(vjust = 0.5),
+            color = "black")
+
+# Print or save
+print(functional_group_plot)
+
+# If you want to add it to your existing combined plot, you could do:
+
+ggsave("figures/pollinator_group_proportion_piecharts(nesting_body).jpg",
+       plot = functional_group_plot ,
+       width = 8, height = 4, dpi = 300)
+
+
+#counting interactions by group, first grouping then counting the amount of observations (rows/matches), by site, plant species and pollinator group:
+interaction_counts <- network_data %>%
+  group_by(Site, Plant_species, Pollinator_group) %>%
+  summarise(Interactions = n(), .groups = "drop")
+
+write.csv(interaction_counts, "Datasets used/5data_validation_and_regresions/interaction_frequency_wsites.csv")
+
+
+#now pivot wider to have plants in rows and pollinator groups as columns:
+matrix <- interaction_counts %>%
+  pivot_wider(
+    names_from = Pollinator_group,
+    values_from = Interactions,
+    values_fill = 0
+  )
+
+# save as csv:
+write.csv(matrix, "Datasets used/5data_validation_and_regresions/interaction_matrix_wsites.csv")
+
+
+## Calculation of network indices ------------------------------------------
+
+library(bipartite)
+
+matrix <- read.csv("Datasets used/5data_validation_and_regresions/interaction_matrix_wsites.csv")
+matrix <- matrix %>% 
+  select(-X)
+
+#since data is already in the desired format (wide) of matrix, there is no need to use frame2webs
+
+# Custom pollinator labels
+pollinator_labels <- c(
+  "Ground large" = "Ground_Large.....12.mm.",
+  "Ground medium" = "Ground_Medium..7.12.mm.",
+  "Ground small" = "Ground_Small.....7.mm.",
+  "Cavity large" = "Cavity_Large.....12.mm.",
+  "Cavity medium" = "Cavity_Medium..7.12.mm.",
+  "Cavity small" = "Cavity_Small.....7.mm."
+)
+
+colnames(matrix)
+
+#renaming columns in matrix:
+matrix <- matrix %>%
+  rename(!!!pollinator_labels)
+str(matrix)
+
+
+
+
+
+# network indices ---------------------
+
+#with networklevel from bipartite we will calculate the connectance and nestedness per site and cosidering all sites together
+#we will calculate Müller’s index (potential for apparent competition, reflects polliantor sharing) following the formula stated by Müller et al. (1999)
+#the interaction frequency is simply the amount of visits
+
+library(bipartite)
+
+matrix <- read.csv("Datasets used/5data_validation_and_regresions/interaction_matrix_wsites.csv")
+matrix <- matrix %>% 
+  select(-X)
+
+#since data is already in the desired format (wide) of matrix, there is no need to use frame2webs
+
+# Custom pollinator labels
+pollinator_labels <- c(
+  "Ground large" = "Ground_Large.....12.mm.",
+  "Ground medium" = "Ground_Medium..7.12.mm.",
+  "Ground small" = "Ground_Small.....7.mm.",
+  "Cavity large" = "Cavity_Large.....12.mm.",
+  "Cavity medium" = "Cavity_Medium..7.12.mm.",
+  "Cavity small" = "Cavity_Small.....7.mm."
+)
+
+colnames(matrix)
+
+#renaming columns in matrix:
+matrix <- matrix %>%
+  rename(!!!pollinator_labels)
+str(matrix)
+
+matrix<- as.data.frame(matrix)
+
+
+#### muller index function ------------------------------------------------------------
+
+#When applying muller index decide between pair plant or pollinator-plant, 
+#plant pair showcases pollinator sharing, which might reflect higher realised pollination. My plan is to save the shared pollinator in each pair and then average the muller scores for each polliantor to get which pollinators are more shared.
+
+
+muller_index_detailed <- function(interaction_matrix) {
+  interaction_matrix <- as.matrix(interaction_matrix)
+  
+  plants <- rownames(interaction_matrix)
+  pollinators <- colnames(interaction_matrix)
+  
+  n_plants <- nrow(interaction_matrix)
+  result <- matrix(0, nrow = n_plants, ncol = n_plants,
+                   dimnames = list(plants, plants))
+  
+  # Dataframe to store pollinator contributions per plant pair
+  contributions <- data.frame(Plant_i = character(), Plant_j = character(),
+                              Pollinator = character(), Contribution = numeric(),
+                              stringsAsFactors = FALSE)
+  
+  poll_totals <- colSums(interaction_matrix)
+  
+  for (i in 1:n_plants) {
+    for (j in 1:n_plants) {
+      if (i != j) {
+        alpha_ik <- interaction_matrix[i, ]
+        alpha_il_sum <- sum(alpha_ik)
+        
+        alpha_jk <- interaction_matrix[j, ]
+        
+        term1 <- ifelse(alpha_il_sum > 0, alpha_ik / alpha_il_sum, 0)
+        term2 <- ifelse(poll_totals > 0, alpha_jk / poll_totals, 0)
+        
+        contrib_vec <- term1 * term2
+        result[i, j] <- sum(contrib_vec, na.rm = TRUE)
+        
+        # Identify shared pollinators (contribution > 0)
+        shared_pollinators <- pollinators[contrib_vec > 0]
+        shared_contribs <- contrib_vec[contrib_vec > 0]
+        
+        if (length(shared_pollinators) > 0) {
+          df_temp <- data.frame(
+            Plant_i = rep(plants[i], length(shared_pollinators)),
+            Plant_j = rep(plants[j], length(shared_pollinators)),
+            Pollinator = shared_pollinators,
+            Contribution = shared_contribs,
+            stringsAsFactors = FALSE
+          )
+          contributions <- rbind(contributions, df_temp)
+        }
+      }
+    }
+  }
+  
+  return(list(
+    muller_matrix = result,
+    pollinator_contributions = contributions
+  ))
+}
+
+
+
+## Indices of networks by site ------------------------------
+unique_sites <- unique(matrix$Site)
+
+# Prepare empty dataframe for combined results:
+combined_df <- data.frame()
+
+for (s in unique_sites) {
+  site_matrix <- matrix %>% filter(Site == s)
+  rownames(site_matrix) <- site_matrix$Plant_species
+  site_matrix <- site_matrix %>% select(-Site, -Plant_species)
+  web_matrix <- as.matrix(site_matrix)
+  
+  # Network-level metrics
+  nl <- networklevel(web_matrix, index = c("connectance", "nestedness"))
+  connectance <- nl["connectance"]
+  nestedness <- nl["nestedness"]
+  
+  # Link richness (number of non-zero interactions)
+  link_richness <- sum(web_matrix > 0)
+  
+  # Interaction frequencies per pollinator
+  pollinator_freq <- colSums(web_matrix)
+  
+  # Build a dataframe per site with pollinator info and repeated network metrics
+  site_df <- data.frame(
+    Site = s,
+    Pollinator = names(pollinator_freq),
+    InteractionFrequency = as.numeric(pollinator_freq),
+    Connectance = connectance,
+    Nestedness = nestedness,
+    LinkRichness = link_richness,  # <- added here
+    stringsAsFactors = FALSE
+  )
+  
+  combined_df <- rbind(combined_df, site_df)
+}
+# Save combined data to CSV
+write.csv(combined_df, "output/network_metrics/networkWSITE_summary.csv", row.names = FALSE)
+
+
+#to calculate muller, saving pollinator contribution and the average of each pollinator contribution
+
+# Define pollinator group lookup
+pollinator_labels <- c(
+  "Ground large" = "Ground_Large.....12.mm.",
+  "Ground medium" = "Ground_Medium..7.12.mm.",
+  "Ground small" = "Ground_Small.....7.mm.",
+  "Cavity large" = "Cavity_Large.....12.mm.",
+  "Cavity medium" = "Cavity_Medium..7.12.mm.",
+  "Cavity small" = "Cavity_Small.....7.mm."
+)
+
+# Reverse lookup: pollinator name → group
+pollinator_groups <- setNames(names(pollinator_labels), pollinator_labels)
+
+# Initialize container
+all_sites_pollinator_avg <- data.frame()
+
+# Loop through each site
+for (s in unique_sites) {
+  site_matrix <- matrix %>% filter(Site == s)
+  rownames(site_matrix) <- site_matrix$Plant_species
+  site_matrix <- site_matrix %>% select(-Site, -Plant_species)
+  web_matrix <- as.matrix(site_matrix)
+  
+  # Compute Müller index
+  muller_res <- muller_index_detailed(web_matrix)
+  poll_contrib_df <- muller_res$pollinator_contributions
+  
+  # Average contribution per pollinator
+  avg_contrib_per_pollinator <- aggregate(Contribution ~ Pollinator, data = poll_contrib_df, FUN = mean)
+  avg_contrib_per_pollinator$Site <- s
+  
+  # Rename and reorder columns
+  avg_contrib_per_pollinator <- avg_contrib_per_pollinator %>%
+    rename(avg_muller = Contribution) %>%
+    select(Site, Pollinator, avg_muller)
+  
+  # Append to combined data
+  all_sites_pollinator_avg <- rbind(all_sites_pollinator_avg, avg_contrib_per_pollinator)
+}
+
+# Save full summary to CSV
+write.csv(all_sites_pollinator_avg,
+          "output/network_metrics/muller_avg_WSITE.csv",
+          row.names = FALSE)
+
+
+
+#Joining both datasets to have all the indices together (left join):
+
+# Join both datasets by Site and Pollinator
+full_network_summary <- left_join(combined_df, all_sites_pollinator_avg, by = c("Site", "Pollinator"))
+
+# Save the full merged dataset
+write.csv(full_network_summary, "output/network_metrics/full_network_summary_WSITE.csv", row.names = FALSE)
+
+
+## Indices of networks without site ----------------------------------------
+
+#Here we calculate the network indices of all the sites together.
+
+
+matrix <- read.csv("Datasets used/5data_validation_and_regresions/interaction_matrix_wsites.csv") %>%
+  select(-X)
+
+# Rename pollinator columns
+pollinator_labels <- c(
+  "Ground large" = "Ground_Large.....12.mm.",
+  "Ground medium" = "Ground_Medium..7.12.mm.",
+  "Ground small" = "Ground_Small.....7.mm.",
+  "Cavity large" = "Cavity_Large.....12.mm.",
+  "Cavity medium" = "Cavity_Medium..7.12.mm.",
+  "Cavity small" = "Cavity_Small.....7.mm."
+)
+# Aggregate matrix across all sites
+matrix <- matrix %>%
+  group_by(Plant_species) %>%
+  summarise(across(-Site, sum)) %>%  # Sum across all sites
+  ungroup()
+
+#renaming columns in matrix:
+matrix <- matrix %>%
+  rename(!!!pollinator_labels)
+
+matrix<- as.data.frame(matrix)
+
+rownames(matrix) <- matrix$Plant_species
+matrix <- matrix %>% select(-Plant_species)
+web_matrix <- as.matrix(matrix)
+
+# Network-level metrics 
+
+
+nl <- networklevel(web_matrix, index = c("connectance", "nestedness"))
+connectance <- nl["connectance"]
+nestedness <- nl["nestedness"]
+link_richness <- sum(web_matrix > 0)
+
+# Pollinator interaction frequencies
+pollinator_freq <- colSums(web_matrix)
+pollinator_df <- data.frame(
+  Pollinator = names(pollinator_freq),
+  InteractionFrequency = as.numeric(pollinator_freq),
+  Connectance = connectance,
+  Nestedness = nestedness,
+  LinkRichness = link_richness,
+  stringsAsFactors = FALSE
+)
+
+# Müller index  
+muller_res <- muller_index_detailed(web_matrix)  # assumes function already loaded
+poll_contrib_df <- muller_res$pollinator_contributions
+
+avg_contrib_per_pollinator <- aggregate(Contribution ~ Pollinator, poll_contrib_df, mean) %>%
+  rename(avg_muller = Contribution)
+
+# Merge metrics into one table 
+full_network_summary <- left_join(pollinator_df, avg_contrib_per_pollinator, by = "Pollinator")
+
+# Save final 
+write.csv(full_network_summary, "output/network_metrics/full_network_wmuller_NOSITES.csv", row.names = FALSE)
+
+
+
+# NULL MODEL FOR NETWORKS PER SITE ----------------------
+
+
+matrix <- read.csv("Datasets used/5data_validation_and_regresions/interaction_matrix_wsites.csv")
+matrix <- matrix %>% 
+  select(-X)
+
+# Custom pollinator labels
+pollinator_labels <- c(
+  "Ground large" = "Ground_Large.....12.mm.",
+  "Ground medium" = "Ground_Medium..7.12.mm.",
+  "Ground small" = "Ground_Small.....7.mm.",
+  "Cavity large" = "Cavity_Large.....12.mm.",
+  "Cavity medium" = "Cavity_Medium..7.12.mm.",
+  "Cavity small" = "Cavity_Small.....7.mm."
+)
+
+colnames(matrix)
+
+# Renaming columns in matrix
+matrix <- matrix %>%
+  rename(!!!pollinator_labels)
+
+matrix <- as.data.frame(matrix)
+unique_sites <- unique(matrix$Site)
+
+# Parameters
+n_nulls <- 1000
+results_list <- list()
+# muller_list <- list()  # Remove Müller list
+
+# Loop over sites
+for (s in unique_sites) {
+  site_matrix <- matrix %>% filter(Site == s)
+  rownames(site_matrix) <- site_matrix$Plant_species
+  web_matrix <- as.matrix(site_matrix %>% select(-Site, -Plant_species))
+  
+  # Observed network metrics
+  obs <- networklevel(web_matrix, index = c("connectance", "nestedness"))
+  obs_link_richness <- sum(web_matrix > 0)
+  
+  # Null models
+  null_mats <- nullmodel(web_matrix, N = n_nulls, method = "r2d")
+  
+  null_connectance <- sapply(null_mats, function(x) networklevel(x, index = "connectance"))
+  null_nestedness  <- sapply(null_mats, function(x) networklevel(x, index = "nestedness"))
+  null_link_rich   <- sapply(null_mats, function(x) sum(x > 0))
+  
+  # Z-scores and p-values
+  z_connectance <- (obs["connectance"] - mean(null_connectance)) / sd(null_connectance)
+  z_nestedness  <- (obs["nestedness"]  - mean(null_nestedness))  / sd(null_nestedness)
+  z_links       <- (obs_link_richness - mean(null_link_rich))   / sd(null_link_rich)
+  
+  p_connectance <- 2 * min(mean(null_connectance >= obs["connectance"]),
+                           mean(null_connectance <= obs["connectance"]))
+  p_nestedness  <- 2 * min(mean(null_nestedness  >= obs["nestedness"]),
+                           mean(null_nestedness  <= obs["nestedness"]))
+  p_links       <- 2 * min(mean(null_link_rich   >= obs_link_richness),
+                           mean(null_link_rich   <= obs_link_richness))
+  
+  # Compute Müller index contributions for observed matrix
+  muller_res <- muller_index_detailed(web_matrix)
+  poll_contrib_df <- muller_res$pollinator_contributions
+  
+  avg_contrib_per_pollinator <- poll_contrib_df %>%
+    group_by(Pollinator) %>%
+    summarise(avg_muller = mean(Contribution, na.rm = TRUE)) %>%
+    mutate(Site = s) %>%
+    select(Site, Pollinator, avg_muller)
+  
+  pollinator_muller_list[[s]] <- avg_contrib_per_pollinator
+  
+  # Store summary
+  results_list[[s]] <- data.frame(
+    Site = s,
+    Observed_Connectance = obs["connectance"],
+    Mean_Null_Connectance = mean(null_connectance),
+    Z_Connectance = z_connectance,
+    P_Connectance = p_connectance,
+    Observed_Nestedness = obs["nestedness"],
+    Mean_Null_Nestedness = mean(null_nestedness),
+    Z_Nestedness = z_nestedness,
+    P_Nestedness = p_nestedness,
+    Observed_LinkRichness = obs_link_richness,
+    Mean_Null_LinkRichness = mean(null_link_rich),
+    Z_LinkRichness = z_links,
+    P_LinkRichness = p_links
+  )
+}
+
+network_summary <- do.call(rbind, results_list)
+pollinator_muller_summary <- do.call(rbind, pollinator_muller_list)
+
+network_summary$Connectance_Significance <- ifelse(network_summary$P_Connectance < 0.05, "Significant", "Not significant")
+network_summary$Nestedness_Significance  <- ifelse(network_summary$P_Nestedness  < 0.05, "Significant", "Not significant")
+network_summary$LinkRichness_Significance <- ifelse(network_summary$P_LinkRichness < 0.05, "Significant", "Not significant")
+
+write.csv(network_summary, "output/network_metrics/null_modelWSITE_summary_WITH_MULLER.csv", row.names = FALSE)
+write.csv(pollinator_muller_summary, "output/network_metrics/null_modelWSITE_pollinator_muller_contributions.csv", row.names = FALSE)
+
+print(network_summary)
+print(pollinator_muller_summary)
+
+
+#When testing connectance is significant for all sites except site 4, while nestedness is not significant for sites2,4,5,6,7 and 9
+
+
+# NULL MODEL INDICES WITHOUT SITE (AGGREGATED) ----------------------------
+
+# Read data and remove unnecessary column
+matrix <- read.csv("Datasets used/5data_validation_and_regresions/interaction_matrix_wsites.csv") %>%
+  select(-X)
+
+# Rename pollinator columns
+pollinator_labels <- c(
+  "Ground large" = "Ground_Large.....12.mm.",
+  "Ground medium" = "Ground_Medium..7.12.mm.",
+  "Ground small" = "Ground_Small.....7.mm.",
+  "Cavity large" = "Cavity_Large.....12.mm.",
+  "Cavity medium" = "Cavity_Medium..7.12.mm.",
+  "Cavity small" = "Cavity_Small.....7.mm."
+)
+
+# Aggregate interaction counts across all sites (sum per Plant_species and pollinator)
+matrix_agg <- matrix %>%
+  group_by(Plant_species) %>%
+  summarise(across(-Site, sum)) %>%
+  ungroup() %>%
+  rename(!!!pollinator_labels)
+
+# Prepare matrix for bipartite
+matrix_agg <- as.data.frame(matrix_agg)
+rownames(matrix_agg) <- matrix_agg$Plant_species
+web_matrix <- as.matrix(matrix_agg %>% select(-Plant_species))
+
+# Calculate observed network metrics
+obs <- networklevel(web_matrix, index = c("connectance", "nestedness"))
+obs_link_richness <- sum(web_matrix > 0)
+
+# Null model parameters
+n_nulls <- 1000
+
+# Generate null models (Patefield's algorithm "r2d")
+null_mats <- nullmodel(web_matrix, N = n_nulls, method = "r2d")
+
+# Calculate null metrics
+null_connectance <- sapply(null_mats, function(x) networklevel(x, index = "connectance"))
+null_nestedness  <- sapply(null_mats, function(x) networklevel(x, index = "nestedness"))
+null_link_rich   <- sapply(null_mats, function(x) sum(x > 0))
+
+# Calculate z-scores
+z_connectance <- (obs["connectance"] - mean(null_connectance)) / sd(null_connectance)
+z_nestedness  <- (obs["nestedness"]  - mean(null_nestedness))  / sd(null_nestedness)
+z_links       <- (obs_link_richness - mean(null_link_rich))   / sd(null_link_rich)
+
+# Calculate two-tailed p-values
+p_connectance <- 2 * min(mean(null_connectance >= obs["connectance"]),
+                         mean(null_connectance <= obs["connectance"]))
+p_nestedness  <- 2 * min(mean(null_nestedness  >= obs["nestedness"]),
+                         mean(null_nestedness  <= obs["nestedness"]))
+p_links       <- 2 * min(mean(null_link_rich   >= obs_link_richness),
+                         mean(null_link_rich   <= obs_link_richness))
+
+# Summarize results
+final_summary <- data.frame(
+  Observed_Connectance = obs["connectance"],
+  Mean_Null_Connectance = mean(null_connectance),
+  Z_Connectance = z_connectance,
+  P_Connectance = p_connectance,
+  Observed_Nestedness = obs["nestedness"],
+  Mean_Null_Nestedness = mean(null_nestedness),
+  Z_Nestedness = z_nestedness,
+  P_Nestedness = p_nestedness,
+  Observed_LinkRichness = obs_link_richness,
+  Mean_Null_LinkRichness = mean(null_link_rich),
+  Z_LinkRichness = z_links,
+  P_LinkRichness = p_links
+)
+
+# Add significance interpretation
+final_summary$Connectance_Significance <- ifelse(final_summary$P_Connectance < 0.05, "Significant", "Not significant")
+final_summary$Nestedness_Significance  <- ifelse(final_summary$P_Nestedness  < 0.05, "Significant", "Not significant")
+final_summary$LinkRichness_Significance <- ifelse(final_summary$P_LinkRichness < 0.05, "Significant", "Not significant")
+
+# Save results
+write.csv(final_summary, "output/network_metrics/null_modelNOSITES_summary_no_muller.csv", row.names = FALSE)
+
+# View summary
+print(final_summary)
+
+```
+
+## Network plots per site at a species level
+Using networkplot from bipartite we plotted the networks per site at a species level, functional groups grouping over the species was added later through image edition.
+
+```{r eval=FALSE, include=T}
+
+
+library(tidyverse)
+library(patchwork)
+library(bipartite)
+
+
+#Load data
+
+# Load interaction data
+data <- read.csv("Data 21, herrman/network_herrman.csv")
+data2 <- read.csv("Species_list_survey.csv") %>% select(-X)
+
+# Filter out May records
+data <- data %>% filter(Month != "A")
+
+# Join groupings to main data
+network_data <- data %>%
+  left_join(data2, by = c("Pollinator_species" = "Species")) %>%
+  filter(!is.na(Floral), !is.na(Nesting), !is.na(Body_class)) %>%
+  select(-ID, -Month, -Pollinator_genus, -Morphogroup, -Floral)
+
+# Recode nesting and body size into group
+network_data <- network_data %>%
+  mutate(
+    Nesting = recode(Nesting,
+                     Ground = "G",
+                     Cavity = "C"),
+    Body_class = recode(Body_class,
+                        "Medium (7-12 mm)" = "M",
+                        "Large (>= 12 mm)" = "L",
+                        "Small (<= 7 mm)" = "S"),
+    Pollinator_group = paste(Nesting, Body_class, sep = "")
+  )
+
+
+#Save pollinator group metadata 
+
+pollinator_metadata <- network_data %>%
+  select(Pollinator_species, Pollinator_group) %>%
+  distinct()
+
+
+# Build interaction matrix 
+
+interaction_counts <- network_data %>%
+  group_by(Site, Plant_species, Pollinator_species) %>%
+  summarise(Interactions = n(), .groups = "drop")
+
+matrix_all <- interaction_counts %>%
+  pivot_wider(
+    names_from = Pollinator_species,
+    values_from = Interactions,
+    values_fill = 0
+  )
+
+
+# Define group order and color palette 
+
+group_order <- c("GL", "GM", "GS", "CL", "CM", "CS")
+group_colors <- c("#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725")
+names(group_colors) <- group_order
+
+
+#Loop through each site and plot 
+
+
+# Legend text
+legend_labels_all <- c(
+  GL = "Large-sized ground nesting bees",
+  GM = "Medium-sized ground nesting bees",
+  GS = "Small-sized ground nesting bees",
+  CL = "Large-sized cavity nesting bees",
+  CM = "Medium-sized cavity nesting bees",
+  CS = "Small-sized cavity nesting bees"
+)
+
+# Create output folder if not exists
+dir.create("figures/network_plots", showWarnings = FALSE)
+
+unique_sites <- unique(interaction_counts$Site)
+
+# Loop over sites
+for (s in unique_sites) {
+  
+  # Filter data for site s
+  site_matrix <- interaction_counts %>%
+    filter(Site == s) %>%
+    pivot_wider(
+      names_from = Pollinator_species,
+      values_from = Interactions,
+      values_fill = 0
+    ) %>%
+    as.data.frame()
+  
+  if (nrow(site_matrix) == 0) next
+  
+  # Set rownames to plant species
+  rownames(site_matrix) <- site_matrix$Plant_species
+  site_matrix <- site_matrix %>% select(-Site, -Plant_species)
+  
+  # Get pollinator species present at this site
+  pollinator_species <- colnames(site_matrix)
+  
+  # Join group metadata
+  pollinator_info <- pollinator_metadata %>%
+    filter(Pollinator_species %in% pollinator_species) %>%
+    mutate(Pollinator_group = factor(Pollinator_group, levels = group_order))
+  
+  # Order pollinators by group
+  order_index <- order(pollinator_info$Pollinator_group)
+  ordered_species <- pollinator_info$Pollinator_species[order_index]
+  ordered_groups <- as.character(pollinator_info$Pollinator_group[order_index])
+  
+  # Reorder matrix columns
+  site_matrix <- site_matrix[, ordered_species, drop = FALSE]
+  
+  # Assign interaction and bar colors
+  col_interaction_colors <- group_colors[ordered_groups]
+  
+  # Plot to file
+  png(filename = paste0("figures/network_plots/network_site_", s, ".png"),
+      width = 1500, height = 800)
+  
+  plotweb(as.matrix(site_matrix),
+          method = "normal",
+          low.y = 0.6,
+          high.y = 1.2,
+          text.rot = 90,
+          col.interaction = col_interaction_colors,
+          bor.col.interaction = col_interaction_colors,
+          col.high = col_interaction_colors,
+          bor.col.high = col_interaction_colors,
+          col.low = "#726C75",
+          bor.col.low = "#726C75",
+          text.low.col = "#726C75",
+          text.high.col = "#222823",
+          y.width.low = 0.05,
+          y.width.high = 0.05,
+          low.lablength = 100,
+          high.lablength = 100,
+          labsize = 1.8)
+  
+  title(main = paste("Pollination Network of functional pollinator groups - Site", s),
+        cex.main = 2.5, col.main = "#222823", adj = 0)
+  
+  # Legend only for present groups (in order)
+  present_groups <- ordered_groups %>% unique()
+  present_groups <- group_order[group_order %in% present_groups]
+  
+  
+  dev.off()
+}
+
+#due to the difficulty of adding the functional group label as a box over the network, we further edited the  picture later
+
+```
+
+# STEP 7: Model validation 
+
+In this step we will first extract the RPP values from the raster to a csv document. Then we will calculate the average RPP value in a buffer xzone of 1000 metres around Herrmann et al. (2023) coordinates to have one value of RPP associated per site. 
+After this we will perform first a correlation analysis between RPP and network indices. Finally for those pairs that are higly correlated we will perform a regression analysis.
+
+
+## Libraries used
+
+```{r eval=FALSE, include=T}
+#load libraries
+library(terra)
+library(tidyverse)
+library(exactextractr) 
+library(sf)
+library(ggthemes)
+library(viridis)
+library(patchwork)
+library(broom)
+library(mgcv)
+library(purrr)
+library(readr)
+library(tibble)
+```
+
+
+
+## Extracting RPP values from rasters per landcover and pollinator group
+
+```{r eval=FALSE, include=T}
+
+# Load landcover masked again just to be explicit
+landcover <- rast("GIS/02_LAYERS_THESIS_RASTERS/land_use_berlin_city_elc10_crops_osm.tif")
+landcover_codes <- tibble(
+  Landcover = c("Other cropland", "Woodland", "Grassland", 
+                "Bareland", "Allotments", "Cemetery", "Parks", 
+                "Cereal monoculture", "Flowered crop"),
+  Landcover_code = c(2, 3, 5, 6, 9, 10, 11, 21, 22)
+)
+
+valid_codes <- (landcover_codes$Landcover_code)
+model_mask <- classify(landcover, 
+                       rcl = matrix(cbind(valid_codes, rep(1, length(valid_codes))), ncol = 2),
+                       others = NA) == 1
+model_mask <- !is.na(model_mask)
+
+landcover_masked <- mask(landcover, model_mask, maskvalues = FALSE)
+unique(landcover_masked)
+unique(landcover)
+
+list.files("output/rpp_maps")
+# List all RPP raster files
+rpp_files <- list.files("output/rpp_maps", pattern = "^rpp_Full_.*\\.tif$", full.names = TRUE)
+
+# Create empty list to store pixel data
+rpp_pixel_data <- list()
+
+cat("Extracting pixel values for all RPP maps...\n")
+
+for (rpp_path in rpp_files) {
+  
+  # Extract scenario name from filename
+  fname <- basename(rpp_path)
+  parts <- strsplit(gsub("rpp_Full_|\\.tif", "", fname), "_")[[1]]
+  nesting_type <- parts[1]   # Ground or Cavity
+  season <- parts[2]         # e.g. SUMavg
+  size <- parts[3]           # small, medium, large
+  scenario <- paste(nesting_type, size, sep = "_")
+  
+  # Load RPP raster
+  rpp_rast <- rast(rpp_path)
+  
+  # Align landcover and RPP
+  if (!compareGeom(landcover_masked, rpp_rast, stopOnError = FALSE)) {
+    lc_resampled <- resample(landcover_masked, rpp_rast, method = "near")
+  } else {
+    lc_resampled <- landcover_masked
+  }
+  
+  # Stack to extract all values at once
+  data_stack <- c(lc_resampled, rpp_rast)
+  names(data_stack) <- c("landcover", "rpp")
+  
+  # Convert raster stack to dataframe with coordinates
+  df <- as.data.frame(data_stack, xy = TRUE, na.rm = TRUE)
+  
+  # Add scenario metadata
+  df$scenario <- scenario
+  df$season <- season
+  df$nesting <- nesting_type
+  df$bodysize <- size
+  
+  # Store for later combination
+  rpp_pixel_data[[scenario]] <- df
+}
+
+# Combine all into a single dataframe
+rpp_all_df <- bind_rows(rpp_pixel_data)
+
+# Save to CSV
+write_csv(rpp_all_df, "output/rpp_pixel_data_all_scenarios.csv")
+
+cat("CSV saved with pixel values from all RPP scenarios.\n")
+
+# Checking rpp values per landcover and scenario --------------------------
+
+rpp_data <- read.csv ("output/rpp_pixel_data_all_scenarios.csv")
+
+#summary:
+# Summarize RPP by scenario and landcover
+rpp_summary <- rpp_data %>%
+  group_by(scenario, landcover) %>%
+  summarise(
+    min_rpp = min(rpp, na.rm = TRUE),
+    max_rpp = max(rpp, na.rm = TRUE),
+    median_rpp = median(rpp, na.rm = TRUE),
+    sd_rpp = sd(rpp, na.rm = TRUE),
+    n_pixels = n(),
+    .groups = "drop"
+  )
+
+print(rpp_summary)
+
+#variability only for large species
+
+cat("Summary saved to 'output/rpp_summary_by_landcover_and_scenario.csv'\n")
+
+
+zero_sd_combinations <- rpp_summary %>%
+  filter(sd_rpp == 0) %>%
+  select(scenario, landcover, min_rpp, max_rpp, median_rpp)
+
+# Print the result
+print(zero_sd_combinations, n = Inf)
+
+#looking att this, for all landcovers there is only one rpp value when species is small or medium (both Ground and Cavity nesters)
+
+```
+
+
+
+## Extracting RPP values of grasslands in 1000 m radius buffer around coordinates herrman
+
+```{r eval=FALSE, include=T}
+# --- Load landcover and create grassland mask ---
+landcover <- rast("GIS/02_LAYERS_THESIS_RASTERS/land_use_berlin_city_elc10_crops_osm.tif")
+grass_mask <- (landcover == 5)
+
+# --- Load grassland points ---
+grass_points <- read_csv2("GIS/Coordinates_Herrman_ESPG4326.csv")
+grass_points <- st_as_sf(grass_points, coords = c("Long","Lat"), crs = 4326)
+
+# --- Load RPP raster files and metadata ---
+rpp_files <- list.files("output/rpp_maps", pattern = "^rpp_Full_.*\\.tif$", full.names = TRUE)
+rpp_info <- tibble(
+  file = rpp_files,
+  NestingType = str_extract(rpp_files, "Ground|Cavity"),
+  Bee_Size = str_extract(rpp_files, "small|medium|large")
+)
+
+# --- Reproject grass points and grass mask to RPP raster CRS ---
+rpp_crs <- crs(rast(rpp_files[1]))
+grass_points <- st_transform(grass_points, crs = rpp_crs)
+grass_mask <- terra::project(grass_mask, rpp_crs, method = "near")
+
+buffer_radius <- 1000  # meters
+
+# --- Function to get mean RPP within 1000 m grassland buffer ---
+get_mean_rpp <- function(rpp_raster, points_sf, grass_mask) {
+  # Align grass mask to raster if needed
+  if (!terra::compareGeom(grass_mask, rpp_raster, stopOnError = FALSE)) {
+    grass_aligned <- terra::resample(grass_mask, rpp_raster, method = "near")
+  } else {
+    grass_aligned <- grass_mask
+  }
+  
+  # Mask raster to grassland only
+  r_grass <- mask(rpp_raster, grass_aligned, maskvalues = FALSE, updatevalue = NA)
+  
+  # Buffer points
+  buffers <- st_buffer(points_sf, dist = buffer_radius)
+  
+  # Extract mean RPP values within buffers
+  mean_vals <- exact_extract(r_grass, buffers, 'mean', progress = FALSE)
+  
+  return(mean_vals)
+}
+
+# --- Prepare points metadata (Site, coords without geometry) ---
+points_meta <- grass_points %>%
+  mutate(
+    Long = st_coordinates(.)[,1],
+    Lat = st_coordinates(.)[,2]
+  ) %>%
+  st_drop_geometry()
+
+# --- Process each RPP raster to get average RPP per point ---
+results <- rpp_info %>%
+  mutate(
+    Scenario = paste(NestingType, Bee_Size, sep = "_"),
+    rpp_raster = map(file, rast),
+    mean_rpp = map(rpp_raster, ~ get_mean_rpp(.x, grass_points, grass_mask))
+  ) %>%
+  select(-rpp_raster) %>%
+  unnest(cols = c(mean_rpp)) %>%
+  mutate(point_id = rep(1:nrow(points_meta), times = nrow(rpp_info))) %>%
+  left_join(points_meta %>% mutate(point_id = 1:nrow(points_meta)), by = "point_id") %>%
+  select(Site, Long, Lat, Scenario, mean_rpp)
+
+# Rename column to a meaningful name
+colnames(results)[colnames(results) == "mean_rpp"] <- "avg_RPP_1000m"
+
+# Optionally remove point_id column before saving
+# results <- results %>% select(-point_id)
+
+# Save CSV
+write_csv(results, "output/avg_rpp_per_point_grassland_1000m.csv")
+
+
+```
+
+
+
+## Correlation analysis
+
+```{r eval=FALSE, include=T}
+#For this correlation we excluded the network index of nestedness and site 5,
+#since they were no significant according to the null models. 
+
+# Load data
+rpp_data <- read.csv("output/avg_rpp_per_point_grassland_1000m.csv")
+net_data <- read.csv("output/network_metrics/full_network_summary_WSITE.csv")
+
+# Format Pollinator to Scenario
+net_data <- net_data %>%
+  mutate(Scenario = str_replace_all(as.character(Pollinator), " ", "_"))
+
+# Filter out site 5
+rpp_data <- rpp_data %>% filter(Site != 5)
+net_data <- net_data %>% filter(Site != 5)
+
+# Join datasets by Site and Scenario
+merged_data <- left_join(rpp_data, net_data, by = c("Site", "Scenario"))
+
+# Remove unnecessary columns
+merged_data <- merged_data %>%
+  select(-Pollinator, -Nestedness)
+
+network_vars <- c("Connectance", "LinkRichness", "avg_muller", "InteractionFrequency")
+
+#check normality
+normality_results <- merged_data %>%
+  select(Scenario, avg_RPP_1000m, all_of(network_vars)) %>%
+  pivot_longer(cols = -Scenario, names_to = "Variable", values_to = "Value") %>%
+  group_by(Scenario, Variable) %>%
+  summarise(
+    shapiro_p = if (length(unique(Value)) > 1) shapiro.test(Value)$p.value else NA_real_,
+    Normal = if (!is.na(shapiro_p)) shapiro_p > 0.05 else NA,
+    .groups = "drop"
+  )
+#some variables are normally distributed in certain scenarios and not in others, thus non-parametric method is followed (spearman)
+
+# Pivot network variables longer but keep avg_RPP_1000m as separate column
+long_data <- merged_data %>%
+  pivot_longer(cols = all_of(network_vars), names_to = "Variable", values_to = "Value")
+
+# Now calculate correlations per Scenario and Variable, pairing avg_RPP_1000m and Value
+cor_results <- long_data %>%
+  group_by(Scenario, Variable) %>%
+  reframe(
+    # Get valid indices where both avg_RPP_1000m and Value are not NA
+    valid_idx = list(which(!is.na(avg_RPP_1000m) & !is.na(Value))),
+    x = list(avg_RPP_1000m[valid_idx[[1]]]),
+    y = list(Value[valid_idx[[1]]]),
+    n = length(x[[1]]),
+    cor_spearman = if (n >= 3 && length(unique(x[[1]])) > 1 && length(unique(y[[1]])) > 1) {
+      round(tryCatch(cor(x[[1]], y[[1]], method = "spearman"), error = function(e) NA_real_), 3)
+    } else {
+      NA_real_
+    }
+  ) %>%
+  select(-valid_idx, -x, -y)
+print(cor_results)
+
+#Ground medium and Ground small produce NA correlation since rpp is constant, 
+#muller and link richness have a weak correlation with rpp (under 0.6), while connectance is strongly correlated with rpp (above 0.7 pvalue under 0.05). Interaction frequency is also weakly correlated with rpp (pvalue under 0.05)
+
+RPP_ranges <- merged_data %>% 
+  group_by(Scenario) %>%
+  summarise(
+    n_values = n(),
+    unique_rpp = n_distinct(avg_RPP_1000m),
+    sd_rpp = sd(avg_RPP_1000m, na.rm = TRUE),
+    min_rpp=min(avg_RPP_1000m, na.rm = TRUE),
+    max_rpp=max(avg_RPP_1000m, na.rm = TRUE),
+    median_rpp= median(avg_RPP_1000m, na.rm = TRUE)
+  )
+
+#Ground medium and small have an sd of 0 for rpp
+
+
+#  Save correlation results 
+write_csv(cor_results, "output/rpp_network_correlations_by_scenario.csv")
+write_csv(RPP_ranges, "output/rpp_ranges_sd.csv")
+#because i am doing correlation with only one variable there is no point in plotting a correlation matrix, thus a representation in a table is much clearer
+
+
+```
+
+
+
+## Regression analysis between rpp and connectance 
+
+First we will find the best fitting model and then perform the regressions, save paramaters and plot the models.
+
+```{r eval=FALSE, include=T}
+
+# we will try to fit linear and non linear models of the gaussian family with and without transformations to see better fit
+
+#checking for distribution
+hist(merged_data$avg_RPP_1000m, breaks = 30, main = "Histogram of avg_RPP_1000m")
+#seems non normal, large values on the tail but is all groups together
+
+#look per functional group:
+ggplot(merged_data, aes(x = avg_RPP_1000m, fill = Scenario)) +
+  geom_histogram(bins = 15,color = "black") +
+  facet_wrap(~Scenario, scale= "free")+
+  theme_minimal()
+
+
+#model fitting -----
+excluded_scenarios <- c("Ground_medium", "Ground_small")
+
+groups <- unique(merged_data$Scenario)
+groups <- groups[!groups %in% excluded_scenarios]
+
+rmse <- function(model) sqrt(mean(residuals(model)^2))
+
+results_df <- data.frame(
+  Scenario = character(),
+  Model = character(),
+  AIC = numeric(),
+  RMSE = numeric(),
+  Shapiro_p = numeric(),
+  stringsAsFactors = FALSE
+)
+
+plot_dir <- "figures/appendix/diagnostic_plots"
+if (!dir.exists(plot_dir)) dir.create(plot_dir, recursive = TRUE)
+
+for (group in groups) {
+  cat("\n--- Scenario:", group, "---\n")
+  
+  df <- merged_data %>% filter(Scenario == group)
+  
+  if (nrow(df) < 5) {
+    cat("Too few data points for reliable tests.\n")
+    next
+  }
+  
+  # Prepare data
+  rpp <- df$avg_RPP_1000m
+  offset <- 1e-6
+  rpp_log <- ifelse(rpp <= 0, log(rpp + abs(min(rpp)) + offset), log(rpp + offset))
+  df <- df %>% mutate(rpp = rpp, rpp_log = rpp_log)
+  
+  formulas <- list(
+    lm_raw = rpp ~ Connectance,
+    gam_raw = rpp ~ s(Connectance),
+    lm_log = rpp_log ~ Connectance,
+    gam_log = rpp_log ~ s(Connectance)
+  )
+  
+  models <- list()
+  
+  for (name in names(formulas)) {
+    formula <- formulas[[name]]
+    model <- if (startsWith(name, "lm")) lm(formula, data = df) else gam(formula, data = df)
+    models[[name]] <- model
+    
+    model_aic <- AIC(model)
+    model_rmse <- rmse(model)
+    model_shapiro <- shapiro.test(residuals(model))$p.value
+    
+    results_df <- rbind(results_df, data.frame(
+      Scenario = group,
+      Model = name,
+      AIC = model_aic,
+      RMSE = model_rmse,
+      Shapiro_p = model_shapiro,
+      stringsAsFactors = FALSE
+    ))
+  }
+  
+  # Create combined diagnostic plots for lm_raw and gam_raw together
+  
+  plot_list <- list()
+  model_labels <- c(lm_raw = "A: LM", gam_raw = "B: GAM")
+  
+  for (name in c("lm_raw", "gam_raw")) {
+    model <- models[[name]]
+    res <- residuals(model)
+    fit <- fitted(model)
+    df_diag <- data.frame(Residuals = res, Fitted = fit)
+    
+    p_res_hist <- ggplot(df_diag, aes(x = Residuals)) +
+      geom_histogram(bins = 20, fill = "lightgray", color = "black") +
+      ggtitle("Residual Histogram") +
+      theme_minimal() +
+      theme(plot.title = element_text(size = 10))
+    
+    p_res_qq <- ggplot(df_diag, aes(sample = Residuals)) +
+      stat_qq(color = "steelblue") +
+      stat_qq_line(color = "red") +
+      ggtitle("QQ Plot") +
+      theme_minimal() +
+      theme(plot.title = element_text(size = 10))
+    
+    p_res_fit <- ggplot(df_diag, aes(x = Fitted, y = Residuals)) +
+      geom_point() +
+      geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+      ggtitle("Residuals vs Fitted") +
+      theme_minimal() +
+      theme(plot.title = element_text(size = 10))
+    
+    # Combine horizontally the 3 plots for this model
+    combined_model_plot <- p_res_hist | p_res_qq | p_res_fit
+    
+    # Store without per-model tags here
+    plot_list[[name]] <- combined_model_plot
+  }
+  
+  # Stack LM and GAM combined plots vertically with automatic tags A and B
+  final_plot <- plot_list$lm_raw / plot_list$gam_raw +
+    plot_annotation(
+      tag_levels = "A",
+      title = paste("Diagnostic plots for scenario:", group),
+      theme = theme(
+        plot.title = element_text(size = 14, face = "bold"),
+        plot.tag = element_text(face = "bold", size = 20)
+      )
+    )
+  
+  # Save combined plot
+  ggsave(filename = paste0(plot_dir, "/", group, "_LM_GAM_diagnostic_plots.png"),
+         plot = final_plot,
+         width = 20, height = 8, scale = 0.5)
+}
+
+
+# Save model metrics summary
+write.csv(results_df, "output/model_comparison_results.csv", row.names = FALSE)
+
+#from these diagnostic plots and AIC values and untransformed GAM is better fit.
+
+
+
+
+
+# Regressions per scenario ------------------------------------------------
+
+# Exclude unwanted scenarios
+excluded_scenarios <- c("Ground_medium", "Ground_small")
+
+# Filter data
+filtered_data <- merged_data %>%
+  filter(!Scenario %in% excluded_scenarios)
+
+
+# Fit untransformed GAMs with adaptive smoothing
+fit_gam_model <- function(df) {
+  scen <- unique(df$Scenario)
+  
+  # Adaptive smooth with increased knots
+  gam_model <- gam(avg_RPP_1000m ~ s(Connectance, bs = "ad", k = 10), data = df, method = "REML")
+  
+  # Adjusted R² calculation
+  preds <- predict(gam_model)
+  rss <- sum((df$avg_RPP_1000m - preds)^2)
+  tss <- sum((df$avg_RPP_1000m - mean(df$avg_RPP_1000m))^2)
+  r2 <- 1 - rss / tss
+  adj_r2 <- 1 - ((1 - r2) * ((nrow(df) - 1) / (nrow(df) - sum(summary(gam_model)$edf) - 1)))
+  
+  return(list(
+    Scenario = scen,
+    model_object = gam_model,
+    Adjusted_R2 = adj_r2,
+    data_used = df,
+    model_params = broom::tidy(gam_model, parametric = TRUE),
+    smooth_terms = broom::tidy(gam_model, parametric = FALSE)
+  ))
+}
+
+
+# Apply per scenario
+results <- filtered_data %>%
+  group_by(Scenario) %>%
+  group_map(~ fit_gam_model(.x), .keep = TRUE)
+
+
+
+# Parameters table
+params_table <- bind_rows(lapply(results, function(x) {
+  scenario <- x$Scenario
+  model_name <- "gam_raw"
+  adj_r2 <- x$Adjusted_R2
+  
+  parametric_terms <- broom::tidy(x$model_object, parametric = TRUE)
+  smooth_terms <- broom::tidy(x$model_object, parametric = FALSE)
+  
+  bind_rows(
+    parametric_terms %>% mutate(term_type = "parametric"),
+    smooth_terms %>% mutate(term_type = "smooth")
+  ) %>%
+    mutate(
+      Scenario = scenario,
+      Model = model_name,
+      Adjusted_R2 = adj_r2  # ← add this line to include R²
+    )
+}))
+
+
+# Export CSVs
+write.csv(params_table, "output/best_model_parameters_per_scenario.csv", row.names = FALSE)
+
+# Create regression data
+regression_data <- bind_rows(lapply(results, function(x) {
+  mod <- x$model_object
+  df <- x$data_used
+  preds <- predict(mod, newdata = df, se.fit = TRUE, type = "link")
+  
+  tibble(
+    Scenario = x$Scenario,
+    Connectance = df$Connectance,
+    Observed = df$avg_RPP_1000m,
+    Fitted = preds$fit,
+    Lower = pmax(0, preds$fit - 1.96 * preds$se.fit),
+    Upper = preds$fit + 1.96 * preds$se.fit
+  )
+}))
+
+# R² labels
+r2_labels <- params_table %>%
+  mutate(
+    label = paste0("Adjusted R² (GAM) = ", round(Adjusted_R2, 3))
+  ) %>%
+  select(Scenario, label)
+
+# Plotting setup
+group_order <- c("Ground_large", "Cavity_large", "Cavity_medium", "Cavity_small")
+group_colors <- c("#440154", "#22a884", "#7ad151", "#fde725")
+names(group_colors) <- group_order
+
+regression_data$Scenario <- factor(regression_data$Scenario, levels = group_order)
+r2_labels$Scenario <- factor(r2_labels$Scenario, levels = group_order)
+
+# Plot
+p <- ggplot(regression_data, aes(x = Connectance, y = Observed, color = Scenario)) +
+  geom_point(size = 2, alpha = 0.8) +
+  geom_line(aes(y = Fitted), linewidth = 1) +
+  geom_ribbon(aes(ymin = Lower, ymax = Upper, fill = Scenario), alpha = 0.2, color = NA) +
+  facet_wrap(~Scenario, scales = "free") +
+  scale_y_continuous(labels = scales::number_format(accuracy = 0.0001)) +
+  geom_text(data = r2_labels, aes(x = -Inf, y = Inf, label = label),
+            hjust = -0.1, vjust = 1.2, inherit.aes = FALSE, size = 3.5, color = "black") +
+  scale_color_manual(values = group_colors) +
+  scale_fill_manual(values = group_colors) +
+  labs(
+    title = "GAMs: RPP ~ Connectance across pollinator groups",
+    x = "Connectance",
+    y = "Average RPP (1000 m)",
+    color = "Pollinator group",
+    fill = "Pollinator group"
+  ) +
+  theme_clean(base_size = 14) +
+  theme(legend.position = "bottom")
+
+ggsave("figures/untransformed_gams_per_poll_group.png", plot = p, width = 10, height = 6, dpi = 600)
+
+
+
+# Scatterplots for other indices -------------------------------------------------------------
+
+# Define order and colors exactly like your reference snippet
+group_order <- c("Ground_large", "Cavity_large", "Cavity_medium", "Cavity_small")
+group_colors <- c("#440154", "#22a884", "#7ad151", "#fde725")
+names(group_colors) <- group_order
+
+# Filter and factorize Scenario with your group_order (and exclude unwanted ones)
+filtered_data <- merged_data %>%
+  filter(Scenario %in% group_order) %>%  # Keep only these 4 groups
+  mutate(Scenario = factor(Scenario, levels = group_order))
+
+# Scatterplot: RPP vs Average Müller index
+p1 <- ggplot(filtered_data, aes(x = avg_muller, y = avg_RPP_1000m, color = Scenario)) +
+  geom_point() +
+  facet_wrap(~ Scenario) +
+  labs(title = "RPP vs Average Müller index", x = "Average Müller index", y = "RPP") +
+  scale_color_manual(values = group_colors) +
+  theme_clean()
+
+# Scatterplot: RPP vs Interaction frequency
+p2 <- ggplot(filtered_data, aes(x = InteractionFrequency, y = avg_RPP_1000m, color = Scenario)) +
+  geom_point() +
+  facet_wrap(~ Scenario) +
+  labs(title = "RPP vs Interaction Frequency", x = "Interaction Frequency", y = "RPP") +
+  scale_color_manual(values = group_colors) +
+  theme_clean()
+
+# Scatterplot: RPP vs Link richness
+p3 <- ggplot(filtered_data, aes(x = LinkRichness, y = avg_RPP_1000m, color = Scenario)) +
+  geom_point() +
+  facet_wrap(~ Scenario) +
+  labs(title = "RPP vs Link richness", x = "Link Richness", y = "RPP") +
+  scale_color_manual(values = group_colors) +
+  theme_clean()
+
+ggsave("figures/scatterplot_avgmuller.png", plot = p1, width = 8, height = 6, dpi = 600)
+ggsave("figures/scatterplot_interactionfrequency.png", plot = p2, width = 8, height = 6, dpi = 600)
+ggsave("figures/scatterplot_linkrichness.png", plot = p3, width = 8, height = 6, dpi = 600)
+
+
+```
+
